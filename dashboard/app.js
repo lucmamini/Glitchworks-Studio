@@ -67,6 +67,13 @@ const I = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
 };
+// Ereignisse im Kalender (Release, Meeting …)
+const EVT = { release: ['Release', '#3ee6a8', 'flag'], deadline: ['Deadline', '#ff5c7a', 'alert'], meeting: ['Meeting', '#8e9bff', 'user'], event: ['Ereignis', '#ffc94d', 'cal'] };
+const evType = (e) => EVT[e.type] || EVT.event;
+const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId === pid || e.projectId === '*');
+const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
+const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -129,6 +136,7 @@ function seed() {
 function migrate(d) {
   d.deleted = d.deleted || {};
   if (!Array.isArray(d.team)) d.team = [];
+  if (!Array.isArray(d.events)) d.events = [];
   // Feste IDs: alle PCs erzeugen dieselben Standard-Mitglieder -> kein Doppeln beim Sync
   for (const m of DEFAULT_TEAM) if (!d.team.some((x) => x.id === m.id) && !d.deleted[m.id]) { d.team.push({ ...m, createdAt: 1, updatedAt: 1 }); d.__migrated = true; }
   d.tasks.forEach((t) => { if (t.assignee === 'Beide') { t.assignee = ALL; t.updatedAt = (t.updatedAt || 0) + 1; d.__migrated = true; } });
@@ -142,7 +150,7 @@ function migrate(d) {
 function mergeData(a, b) {
   const out = { ...a, ...b, version: 1, deleted: { ...(a.deleted || {}) } };
   for (const [id, t] of Object.entries(b.deleted || {})) out.deleted[id] = Math.max(out.deleted[id] || 0, t);
-  for (const key of ['team', 'projects', 'tasks']) {
+  for (const key of ['team', 'projects', 'tasks', 'events']) {
     const map = new Map();
     for (const item of [...(a[key] || []), ...(b[key] || [])]) {
       const cur = map.get(item.id);
@@ -292,6 +300,7 @@ function viewProjects() {
     return `<div class="glass proj-card" data-open="${p.id}" style="--c:${p.color};animation-delay:${i * 60}ms">
       <div class="pc-top">${projLogo(p)}<div><h3>${esc(p.name)}</h3><span class="chip" style="margin-top:6px">${ts.length} Aufgaben</span></div></div>
       <div class="desc">${esc(p.description || 'Keine Beschreibung')}</div>
+      ${(() => { const e = nextEvents(p.id, 1)[0]; return e ? `<div class="pc-evt" style="--ec:${evType(e)[1]}">${ic(evType(e)[2])}<b>${esc(e.title)}</b><span>${relDay(e.date)} · ${fmtDate(e.date)}</span></div>` : ''; })()}
       <div class="pc-stats"><span><b>${open}</b>offen</span><span><b>${mine}</b>für dich</span><span><b style="color:${over ? 'var(--bad)' : 'inherit'}">${over}</b>überfällig</span><span style="margin-left:auto"><b>${pct}%</b></span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`;
@@ -338,7 +347,7 @@ function viewWorkspace() {
     ['settings', 'gear', 'Einstellungen', ''],
   ];
   const titles = { overview: ['Übersicht', `${mineOpen} offene ${mineOpen===1?'Aufgabe':'Aufgaben'} für dich · ${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}`],
-    board: ['Board', 'Aufgaben per Drag & Drop verschieben'], calendar: ['Kalender', 'Alle Deadlines im Blick'], settings: ['Einstellungen', 'Projekt & App'] };
+    board: ['Board', 'Aufgaben per Drag & Drop verschieben'], calendar: ['Kalender', 'Ereignisse & Deadlines im Blick'], settings: ['Einstellungen', 'Projekt & App'] };
   const [tt, sub] = titles[state.tab];
   return `<div class="ws">
     <aside class="glass sidebar">
@@ -424,6 +433,9 @@ function viewOverview(all) {
     ${[state.me, ...PEOPLE_FN().filter((p) => p !== state.me)].filter((p) => member(p)).map(col).join('')}
   </div>
   <div class="grid-side">
+      <div class="glass panel"><div class="panel-h">${ic('cal')}<h3>Nächste Ereignisse</h3><button class="btn" id="ovEvt">${ic('plus')} Ereignis</button></div>
+        <div class="evt-list">${nextEvents(state.projectId).length ? nextEvents(state.projectId).map(evtRow).join('') : emptyBox('Noch keine Ereignisse – z. B. den Release-Termin eintragen.')}</div>
+      </div>
       <div class="glass panel"><div class="panel-h">${ic('clock')}<h3>Nächste Deadlines</h3></div>
         <div class="timeline">${upcoming.length ? upcoming.map((t) => { const n = dayDiff(t.due), d = new Date(t.due + 'T00:00:00');
           return `<div class="tl-item" data-task="${t.id}"><div class="tl-date ${n < 0 ? 'overdue' : n === 0 ? 'today' : ''}"><b>${d.getDate()}</b><span>${MON_SHORT[d.getMonth()]}</span></div>
@@ -462,15 +474,19 @@ function viewCalendar(all) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const evs = ts.filter((t) => t.due === ds);
-    cells.push(`<div class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${ds === todayStr() ? 'today' : ''}" data-day="${ds}"><div class="d">${d.getDate()}</div>
-      ${evs.slice(0, 4).map((t) => `<div class="cal-ev ${t.status === 'done' ? 'done' : ''}" style="border-color:${pcolor(t.assignee)}" data-task="${t.id}" title="${esc(t.title)} – ${esc(t.assignee)}">${esc(t.title)}</div>`).join('')}
-      ${evs.length > 4 ? `<div class="hint">+${evs.length - 4} weitere</div>` : ''}</div>`);
+    const ees = sortEvents(eventsOf(state.projectId).filter((e) => e.date === ds && (!state.search || e.title.toLowerCase().includes(state.search.toLowerCase()))));
+    const room = Math.max(0, 4 - ees.length);
+    cells.push(`<div class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${ds === todayStr() ? 'today' : ''} ${ees.length ? 'has-evt' : ''}" data-day="${ds}"><div class="d">${d.getDate()}</div>
+      ${ees.map((e) => `<div class="cal-evt" style="--ec:${evType(e)[1]}" data-event="${e.id}" title="${esc(evType(e)[0])}: ${esc(e.title)}${e.time ? ' · ' + esc(e.time) : ''}">${ic(evType(e)[2])}<span>${e.time ? `<i>${esc(e.time)}</i> ` : ''}${esc(e.title)}</span></div>`).join('')}
+      ${evs.slice(0, room).map((t) => `<div class="cal-ev ${t.status === 'done' ? 'done' : ''}" style="border-color:${pcolor(t.assignee)}" data-task="${t.id}" title="${esc(t.title)} – ${esc(t.assignee)}">${esc(t.title)}</div>`).join('')}
+      ${evs.length > room ? `<div class="hint">+${evs.length - room} weitere</div>` : ''}</div>`);
   }
   return `<div class="cal-head"><button class="icon-btn" id="calPrev">${ic('left')}</button><h3>${MONTHS[m]} ${y}</h3><button class="icon-btn" id="calNext">${ic('right')}</button>
     <button class="btn" id="calToday" style="margin-left:6px">Heute</button>
+    <button class="btn primary" id="calEvt">${ic('plus')} Ereignis</button>
     <span style="margin-left:auto;display:flex;gap:14px" class="hint">${[...PEOPLE_FN(), ALL].map((p) => `<span style="display:flex;align-items:center;gap:6px">${av(p)}${esc(p)}</span>`).join('')}</span></div>
   <div class="glass cal"><div class="cal-grid">${DOW.map((d) => `<div class="cal-dow">${d}</div>`).join('')}${cells.join('')}</div></div>
-  <p class="hint" style="margin-top:10px">Doppelklick auf einen Tag legt eine Aufgabe mit diesem Datum an.</p>`;
+  <p class="hint" style="margin-top:10px">Doppelklick auf einen Tag: Ereignis oder Aufgabe für diesen Tag anlegen. Ereignisse (z. B. Release) erscheinen farbig ganz oben.</p>`;
 }
 
 function viewSettings(p) {
@@ -516,7 +532,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.0.3' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.1.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -607,16 +623,23 @@ function bindWorkspace() {
   // Kalender
   const cm = (d) => { state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() + d, 1); render(); };
   if ($('#calPrev')) { $('#calPrev').onclick = () => cm(-1); $('#calNext').onclick = () => cm(1); $('#calToday').onclick = () => { state.calMonth = null; render(); }; }
-  $$('[data-day]').forEach((el) => el.ondblclick = () => openTaskModal(null, { due: el.dataset.day }));
+  $$('[data-day]').forEach((el) => el.ondblclick = (e) => { if (e.target.closest('[data-event],[data-task]')) return; openDayChoice(el.dataset.day); });
+  if ($('#ovEvt')) $('#ovEvt').onclick = () => openEventModal(null, { date: todayStr() });
+  if ($('#calEvt')) $('#calEvt').onclick = () => openEventModal(null, { date: todayStr() });
+  $$('[data-event]').forEach((el) => el.onclick = (e) => { e.stopPropagation(); openEventModal(state.data.events.find((x) => x.id === el.dataset.event)); });
   // Handy: Tipp auf einen Tag zeigt dessen Aufgaben
   if (matchMedia('(max-width: 820px)').matches) $$('[data-day]').forEach((el) => el.onclick = (e) => {
     e.stopPropagation();
     const ds = el.dataset.day, list = sortTasks(tasksOf(state.projectId).filter((t) => t.due === ds));
+    const ees = sortEvents(eventsOf(state.projectId).filter((x) => x.date === ds));
     modal(`<h2>${fmtDate(ds)}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+      ${ees.length ? `<div class="evt-list" style="margin-top:16px">${ees.map(evtRow).join('')}</div>` : ''}
       <div class="task-list" style="margin-top:16px">${list.length ? list.map((t) => taskCard(t)).join('') : '<div class="empty">Keine Aufgaben an diesem Tag.</div>'}</div>
-      <div class="actions" style="margin-top:16px"><span class="spacer"></span><button class="btn primary" id="dayNew">${ic('plus')} Aufgabe für diesen Tag</button></div>`,
+      <div class="actions" style="margin-top:16px"><span class="spacer"></span><button class="btn" id="dayEvt">${ic('cal')} Ereignis</button><button class="btn primary" id="dayNew">${ic('plus')} Aufgabe</button></div>`,
     (root, close) => {
       $('#dayNew', root).onclick = () => { close(); openTaskModal(null, { due: ds }); };
+      $('#dayEvt', root).onclick = () => { close(); openEventModal(null, { date: ds }); };
+      $$('[data-event]', root).forEach((c) => c.onclick = () => { close(); openEventModal(state.data.events.find((x) => x.id === c.dataset.event)); });
       $$('[data-task]', root).forEach((c) => c.onclick = () => { close(); openTaskModal(state.data.tasks.find((t) => t.id === c.dataset.task)); });
     });
   });
@@ -958,6 +981,69 @@ const draftKey = (taskId) => `nal-draft:${taskId || 'new:' + state.projectId}`;
 const readDraft = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const writeDraft = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const dropDraft = (k) => { try { localStorage.removeItem(k); } catch {} };
+
+
+// ---------- Ereignisse ----------
+function evtRow(e) {
+  const [label, color, icon] = evType(e), d = new Date(e.date + 'T00:00:00'), n = dayDiff(e.date);
+  return `<div class="tl-item evt-row" data-event="${e.id}" style="--ec:${color}"><div class="tl-date evt-date"><b>${d.getDate()}</b><span>${MON_SHORT[d.getMonth()]}</span></div>
+    <div style="min-width:0"><div class="tl-t">${esc(e.title)}</div><div class="tl-s"><span class="evt-tag">${ic(icon)}${label}</span>${e.time ? esc(e.time) + ' Uhr · ' : ''}${relDay(e.date)}${e.projectId === '*' ? ' · alle Projekte' : ''}</div></div></div>`;
+}
+function openDayChoice(ds) {
+  modal(`<h2>${fmtDate(ds)}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <p class="hint" style="margin:10px 0 16px">Was möchtest du für diesen Tag eintragen?</p>
+    <div class="two"><button class="btn big-choice" id="chEvt">${ic('cal')}<b>Ereignis</b><span>Release, Meeting, Termin …</span></button>
+    <button class="btn big-choice" id="chTask">${ic('list')}<b>Aufgabe</b><span>Etwas, das jemand erledigen muss</span></button></div>`,
+  (root, close) => {
+    $('#chEvt', root).onclick = () => { close(); openEventModal(null, { date: ds }); };
+    $('#chTask', root).onclick = () => { close(); openTaskModal(null, { due: ds }); };
+  });
+}
+function openEventModal(ev = null, preset = {}) {
+  const isNew = !ev;
+  const e = ev ? { ...ev } : { title: '', date: preset.date || todayStr(), time: '', type: 'release', note: '', projectId: state.projectId };
+  const initial = JSON.stringify([e.title, e.date, e.time, e.type, e.note, e.projectId]);
+  modal(`
+    <h2>${isNew ? 'Neues Ereignis' : 'Ereignis bearbeiten'}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="form">
+      <div class="field"><label>Was passiert?</label><input class="input" id="eTitle" placeholder="z. B. Steam-Release, Demo auf der Gamescom …" value="${esc(e.title)}" maxlength="120"></div>
+      <div class="field"><label>Art</label><div class="seg" id="segE" style="flex-wrap:wrap">${Object.entries(EVT).map(([k, [l, c, i]]) => `<button type="button" class="${e.type === k ? 'on' : ''}" data-et="${k}" style="--ec:${c}"><span class="evt-dot"></span>${l}</button>`).join('')}</div></div>
+      <div class="two">
+        <div class="field"><label>Datum</label><input type="date" class="input" id="eDate" value="${esc(e.date)}"></div>
+        <div class="field"><label>Uhrzeit (optional)</label><input type="time" class="input" id="eTime" value="${esc(e.time || '')}"></div>
+      </div>
+      <div class="field"><label>Notiz (optional)</label><textarea class="input" id="eNote" placeholder="Links, Details …" style="min-height:80px">${esc(e.note || '')}</textarea></div>
+      <label class="check-line"><input type="checkbox" id="eAll" ${e.projectId === '*' ? 'checked' : ''}> In allen Projekten anzeigen</label>
+      ${!isNew ? `<div class="meta-line">Eingetragen von ${esc(e.createdBy || '–')} · zuletzt geändert ${ago(e.updatedAt)}</div>` : ''}
+      <div class="actions">
+        ${!isNew ? `<button class="btn danger" id="eDel">${ic('trash')} Löschen</button>` : ''}<span class="spacer"></span>
+        <button class="btn" data-cancel>Abbrechen</button>
+        <button class="btn primary" id="eSave">${ic('check')} ${isNew ? 'Eintragen' : 'Speichern'}</button>
+      </div>
+    </div>`, (root, close) => {
+    $$('#segE button', root).forEach((b) => b.onclick = () => { e.type = b.dataset.et; $$('#segE button', root).forEach((x) => x.classList.toggle('on', x === b)); });
+    const title = $('#eTitle', root); setTimeout(() => title.focus(), 50);
+    const vals = () => ({ title: title.value.trim(), date: $('#eDate', root).value, time: $('#eTime', root).value, type: e.type, note: $('#eNote', root).value.trim(),
+      projectId: $('#eAll', root).checked ? '*' : (ev && ev.projectId !== '*' ? ev.projectId : state.projectId) });
+    root.__dirty = () => { const v = vals(); return JSON.stringify([v.title, v.date, v.time, v.type, v.note, v.projectId]) !== initial; };
+    const save = () => {
+      const v = vals();
+      if (!v.title) { title.focus(); title.style.borderColor = 'var(--bad)'; return; }
+      if (!v.date) { $('#eDate', root).style.borderColor = 'var(--bad)'; return; }
+      if (isNew) { const n = { id: uid(), createdBy: state.me, createdAt: now(), ...v }; touch(n); state.data.events.push(n); toast(`${EVT[v.type][0]} eingetragen: ${fmtDate(v.date)}`); }
+      else { const cur = state.data.events.find((x) => x.id === ev.id); if (cur) { Object.assign(cur, v); touch(cur); } toast('Ereignis gespeichert'); }
+      persist(); close(); render();
+    };
+    $('#eSave', root).onclick = save;
+    title.onkeydown = (k) => { if (k.key === 'Enter') save(); };
+    if ($('#eDel', root)) $('#eDel', root).onclick = () => {
+      const b = $('#eDel', root);
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.innerHTML = `${ic('trash')} Wirklich löschen?`; return; }
+      state.data.events = state.data.events.filter((x) => x.id !== ev.id); state.data.deleted[ev.id] = now();
+      persist(); close(); render(); toast('Ereignis gelöscht');
+    };
+  }, { isDirty: () => !!$('#modalRoot').__dirty?.(), onClose: () => { $('#modalRoot').__dirty = null; } });
+}
 
 function openTaskModal(task = null, preset = {}) {
   const isNew = !task;

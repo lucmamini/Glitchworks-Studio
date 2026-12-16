@@ -78,4 +78,4 @@ revoke all on table public.items from authenticated;
 grant select, insert, update on table public.items to authenticated;
 alter default privileges in schema public revoke all on tables from anon;
 alter default privileges in schema public revoke all on functions from anon;
-alter table public.items add constraint items_size check (pg_column_size(data) < 2000000 and length(id) <= 80 and kind in ('team','project','task','vault','vault-header'));
+alter table public.items add constraint items_size check (pg_column_size(data) < 2000000 and length(id) <= 80 and kind in ('team','project','task','event','vault','vault-header'));

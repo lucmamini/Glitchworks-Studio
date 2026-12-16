@@ -27,9 +27,9 @@
     return false;
   }
   function buildData() {
-    const d = { version: 1, team: [], projects: [], tasks: [], deleted: {} };
+    const d = { version: 1, team: [], projects: [], tasks: [], events: [], deleted: {} };
     for (const r of rows.values()) {
-      const list = r.kind === 'team' ? d.team : r.kind === 'project' ? d.projects : r.kind === 'task' ? d.tasks : null;
+      const list = r.kind === 'team' ? d.team : r.kind === 'project' ? d.projects : r.kind === 'task' ? d.tasks : r.kind === 'event' ? d.events : null;
       if (!list) continue;
       if (r.deleted) { d.deleted[r.id] = Number(r.updated_at); continue; }
       list.push(r.data);
@@ -114,10 +114,10 @@
         if ((sent.get(key(kind, it.id)) || 0) < ts) out.push({ kind, id: it.id, data: it, updated_at: ts, deleted: false, updated_by: it.updatedBy || me });
       }
     };
-    add('team', d.team); add('project', d.projects); add('task', d.tasks);
+    add('team', d.team); add('project', d.projects); add('task', d.tasks); add('event', d.events);
     // Löschungen: zu welcher Art gehört die ID?
     for (const [id, ts] of Object.entries(d.deleted || {})) {
-      for (const kind of ['task', 'project', 'team']) {
+      for (const kind of ['task', 'event', 'project', 'team']) {
         const k = key(kind, id), r = rows.get(k);
         if (r && !(r.deleted && Number(r.updated_at) >= ts) && (sent.get(k) || 0) < ts) out.push({ kind, id, data: r.data, updated_at: ts, deleted: true, updated_by: me });
       }

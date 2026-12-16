@@ -183,8 +183,8 @@
       <p>Das Team-Portal von Glitchworks Studio.</p>
       <div class="field"><label>E-Mail</label><input class="input" type="email" id="lEmail" autocomplete="username" required></div>
       <div class="field"><label>Passwort</label><input class="input" type="password" id="lPw" autocomplete="current-password" required></div>
-      <button class="btn primary" type="submit" id="lGo">Anmelden</button>
       <div class="field" id="lPw2Wrap" hidden><label>Passwort wiederholen</label><input class="input" type="password" id="lPw2" autocomplete="new-password"></div>
+      <button class="btn primary" type="submit" id="lGo">Anmelden</button>
       <button class="btn ghost" type="button" id="lMode">Erstes Mal hier? Konto aktivieren</button>
       <button class="btn ghost" type="button" id="lForgot">Passwort vergessen?</button>
       <p class="hint" id="lMsg">${esc(msg)}</p>

@@ -122,3 +122,4 @@ body.login-mode .tb-sync { display: none; }
 @media (max-width: 820px) { .cal-ev { pointer-events: none; } .cal + .hint { display: none; } .cal-day { cursor: pointer; } }
 
 [hidden] { display: none !important; }
+.login-card #lMsg.info { color: var(--text-2); }

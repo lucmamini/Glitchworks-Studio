@@ -200,10 +200,10 @@
       document.getElementById('lGo').textContent = signup ? 'Konto aktivieren' : 'Anmelden';
       document.getElementById('lMode').textContent = signup ? 'Ich habe schon ein Konto' : 'Erstes Mal hier? Konto aktivieren';
       document.getElementById('lPw').autocomplete = signup ? 'new-password' : 'current-password';
-      if (signup) m.textContent = 'Nur für freigeschaltete Team-E-Mails. Wähle ein eigenes Passwort (mind. 10 Zeichen).';
+      m.classList.toggle('info', signup); if (signup) m.textContent = 'Nur für freigeschaltete Team-E-Mails. Wähle ein eigenes Passwort (mind. 10 Zeichen).';
     };
     f.onsubmit = async (e) => {
-      e.preventDefault(); m.textContent = ''; const b = document.getElementById('lGo');
+      e.preventDefault(); m.textContent = ''; m.classList.remove('info'); const b = document.getElementById('lGo');
       const email = document.getElementById('lEmail').value.trim(), pw = document.getElementById('lPw').value;
       if (signup) {
         if (pw.length < 10) { m.textContent = 'Bitte mindestens 10 Zeichen.'; return; }
@@ -213,7 +213,7 @@
         b.disabled = false; b.textContent = 'Konto aktivieren';
         if (error) { m.textContent = /database error|nicht für das Team/i.test(error.message) ? 'Diese E-Mail ist nicht für das Team-Portal freigeschaltet.' : /already|registered/i.test(error.message) ? 'Dieses Konto gibt es schon – bitte anmelden.' : error.message; return; }
         if (data.session) return location.reload();
-        m.textContent = 'Fast fertig: Wir haben dir eine Bestätigungs-Mail geschickt. Klick auf den Link darin, dann kannst du dich hier anmelden.';
+        m.classList.add('info'); m.textContent = 'Fast fertig: Wir haben dir eine Bestätigungs-Mail geschickt. Klick auf den Link darin, dann kannst du dich hier anmelden.';
         return;
       }
       b.textContent = 'Einen Moment …'; b.disabled = true;

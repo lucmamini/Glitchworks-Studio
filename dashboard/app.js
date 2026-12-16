@@ -258,6 +258,11 @@ function renderSync() {
 
 // Onboarding
 function viewOnboard() {
+  if (api.isWeb) return `<div class="center-screen"><div class="glass onboard">
+    <img class="big-word" src="logo-nal-wordmark.svg" alt="NAL">
+    <h1>Kein Teammitglied gefunden</h1>
+    <p>Die Login-E-Mail <b>${esc(api.user?.email || '')}</b> ist keinem Teammitglied zugeordnet. Bitte Luca, sie freizuschalten.</p>
+    <div class="row-btns" style="justify-content:center"><button class="btn" id="obLogout">Abmelden</button></div></div></div>`;
   return `<div class="center-screen"><div class="glass onboard">
     <img class="big-word" src="logo-nal-wordmark.svg" alt="NAL">
     <h1>Willkommen im Team-Portal</h1>
@@ -268,11 +273,10 @@ function viewOnboard() {
     <img class="gw-onboard" src="logo-glitchworks.svg" alt="Glitchworks Studio"></div></div>`;
 }
 function bindOnboard() {
+  if (api.isWeb) { const b = $('#obLogout'); if (b) b.onclick = () => api.logout(); return; }
   $$('[data-who]').forEach((el) => el.onclick = async () => {
     state.me = el.dataset.who; await api.setSettings({ me: state.me });
     // Web: Login-E-Mail mit dieser Person verknüpfen -> beim nächsten Mal automatisch erkannt
-    const m = member(state.me);
-    if (api.isWeb && api.user?.email && m && !m.email) { m.email = api.user.email.toLowerCase(); touch(m); persist(); }
     render();
   });
 }
@@ -502,16 +506,17 @@ function appPanels(cls = 'settings-col') {
       </div>`}
       <div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Benutzer</h3></div>
         <p class="hint">${api.isWeb ? 'Du bist im Team (wird über deine Login-E-Mail erkannt):' : 'An diesem PC angemeldet als:'}</p>
-        <div class="seg">${PEOPLE_FN().map((x) => `<button class="${state.me === x ? 'on' : ''}" data-me="${esc(x)}">${av(x)} ${esc(x)}</button>`).join('')}</div>
+        ${api.isWeb ? `<div class="team-row">${av(state.me)}<b>${esc(state.me || '–')}</b><span class="meta">${esc(api.user?.email || '')}</span><span class="chip" style="margin-left:auto">Du</span></div>`
+          : `<div class="seg">${PEOPLE_FN().map((x) => `<button class="${state.me === x ? 'on' : ''}" data-me="${esc(x)}">${av(x)} ${esc(x)}</button>`).join('')}</div>`}
       </div>
       <div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Team</h3><span class="meta">${team().length} Mitglieder</span></div>
         <div class="team-list">${team().map((m) => `<div class="team-row">${av(m.name)}<b>${esc(m.name)}</b>
-          ${api.isWeb ? `<input class="input mail-in" data-mail="${m.id}" value="${esc(m.email || '')}" placeholder="Login-E-Mail" type="email">` : ''}
+          ${api.isWeb ? `<span class="meta">${esc(m.email || 'noch keine Login-E-Mail')}</span>` : ''}
           <span class="meta">${state.data.tasks.filter((t) => t.assignee === m.name && t.status !== 'done').length} offen</span>
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
-        <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Neue Logins legt Luca in Supabase an; hier die passende E-Mail eintragen.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.0.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.0.3' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -536,7 +541,7 @@ function bindAppSettings() {
     (root, close) => { $('#cpForm', root).onsubmit = async (e) => { e.preventDefault(); const a = $('#cp1', root).value, b = $('#cp2', root).value;
       if (a.length < 10) return ($('#cpMsg', root).textContent = 'Mindestens 10 Zeichen.'); if (a !== b) return ($('#cpMsg', root).textContent = 'Stimmen nicht überein.');
       try { await api.changePassword(a); close(); toast('Passwort geändert'); } catch (ex) { $('#cpMsg', root).textContent = ex.message; } }; });
-  $$('[data-mail]').forEach((inp) => inp.onchange = () => { const m = team().find((x) => x.id === inp.dataset.mail); if (!m) return; m.email = inp.value.trim().toLowerCase(); touch(m); persist(); toast('E-Mail gespeichert'); });
+  if (!api.isWeb) $$('[data-mail]').forEach((inp) => inp.onchange = () => { const m = team().find((x) => x.id === inp.dataset.mail); if (!m) return; m.email = inp.value.trim().toLowerCase(); touch(m); persist(); toast('E-Mail gespeichert'); });
   if ($('#chooseFolder')) $('#chooseFolder').onclick = async () => {
     if (!api.isDesktop) return toast('Nur in der Desktop-App verfügbar', 'alert');
     const r = await api.chooseFolder(); if (!r) return;
@@ -545,7 +550,7 @@ function bindAppSettings() {
   if ($('#openFolder')) $('#openFolder').onclick = () => api.openFolder();
   if ($('#checkUpd')) $('#checkUpd').onclick = () => api.reload();
   if ($('#resetFolder')) $('#resetFolder').onclick = async () => { const r = await api.resetFolder(); state.settings = await api.getSettings(); if (r?.data) state.data = migrate(r.data); render(); setTimeout(() => api.reload?.(), 300); };
-  $$('[data-me]').forEach((b) => b.onclick = async () => { state.me = b.dataset.me; await api.setSettings({ me: state.me }); render(); });
+  if (!api.isWeb) $$('[data-me]').forEach((b) => b.onclick = async () => { state.me = b.dataset.me; await api.setSettings({ me: state.me }); render(); });
   const addM = () => {
     const name = $('#newMember').value.trim().slice(0, 24);
     if (!name) return $('#newMember').focus();
@@ -1089,7 +1094,8 @@ async function init() {
   state.data = migrate(d);
   if (api.isWeb && api.user?.email) {   // Wer bin ich? -> über die Login-E-Mail
     const m = team().find((x) => (x.email || '').toLowerCase() === api.user.email.toLowerCase());
-    if (m && state.me !== m.name) { state.me = m.name; await api.setSettings({ me: m.name }); }
+    state.me = m ? m.name : null;  // Web: nur der Login entscheidet, keine freie Auswahl
+    if (m) await api.setSettings({ me: m.name });
   }
   if (d.__migrated) { delete d.__migrated; state.data = (await api.save(state.data)) || state.data; }
   document.addEventListener('keydown', (e) => {

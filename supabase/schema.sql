@@ -69,3 +69,13 @@ exception when duplicate_object then null; end $$;
 
 -- Team-Mitglieder (Login-E-Mails):
 -- insert into public.members(email) values ('luca@…'), ('niklas@…'), ('alex@…') on conflict do nothing;
+
+-- Härtung (16.12.2026): keine Tabellenrechte für nicht angemeldete Besucher,
+-- angemeldete nur lesen/anlegen/ändern; members gar nicht über die API erreichbar.
+revoke all on table public.items   from anon;
+revoke all on table public.members from anon, authenticated;
+revoke all on table public.items from authenticated;
+grant select, insert, update on table public.items to authenticated;
+alter default privileges in schema public revoke all on tables from anon;
+alter default privileges in schema public revoke all on functions from anon;
+alter table public.items add constraint items_size check (pg_column_size(data) < 2000000 and length(id) <= 80 and kind in ('team','project','task','vault','vault-header'));

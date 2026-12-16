@@ -11,22 +11,142 @@
     *{box-sizing:border-box;margin:0;padding:0}
     html,body{height:100%}
     body{background:#0b0b10;color:#e9e9f2;font-family:"Segoe UI Variable Display","SF Pro Display",Inter,"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:32px;overflow:hidden}
-    body::before{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 4px);pointer-events:none}
-    .glow{position:fixed;width:620px;height:620px;border-radius:50%;filter:blur(90px);opacity:.16;pointer-events:none}
+    body::before{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 4px);pointer-events:none;z-index:3}
+    .glow{position:fixed;width:620px;height:620px;border-radius:50%;filter:blur(90px);opacity:0;pointer-events:none;transition:opacity 2.4s ease}
     .g1{background:#00E5FF;left:-180px;top:-160px}.g2{background:#FF2E88;right:-200px;bottom:-200px}
-    img{width:min(720px,92vw);height:auto;animation:in 1s cubic-bezier(.2,.9,.3,1) both}
-    p{color:rgba(233,233,242,.55);letter-spacing:3px;text-transform:uppercase;font-size:13px;text-align:center;animation:in 1s .2s both}
-    a.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:14px;color:#0b0b10;background:#f4f4f8;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 10px 30px -10px rgba(0,229,255,.5);animation:in 1s .35s both;transition:.2s}
-    a.btn:hover{transform:translateY(-2px);box-shadow:0 14px 34px -10px rgba(255,46,136,.6)}
+    body.lit .glow{opacity:.16}
+    #logo{width:min(760px,94vw);aspect-ratio:1600/520;position:relative}
+    #logo svg{width:100%;height:100%;display:block;overflow:visible}
+    #logo rect{transform-box:fill-box;transform-origin:center}
+    #logo .fallback{width:100%;height:auto}
+    .scan{position:fixed;left:0;right:0;height:2px;top:-10px;background:linear-gradient(90deg,transparent,#00E5FF 30%,#FF2E88 70%,transparent);box-shadow:0 0 18px 2px rgba(0,229,255,.55);opacity:0;pointer-events:none;z-index:2}
+    p,a.btn{opacity:0;transform:translateY(12px);transition:opacity .9s ease,transform .9s cubic-bezier(.2,.9,.3,1)}
+    body.ready p,body.ready a.btn{opacity:1;transform:none}
+    body.ready a.btn{transition-delay:.15s}
+    p{color:rgba(233,233,242,.55);letter-spacing:3px;text-transform:uppercase;font-size:13px;text-align:center}
+    a.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:14px;color:#0b0b10;background:#f4f4f8;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 10px 30px -10px rgba(0,229,255,.5)}
+    body.ready a.btn:hover{transform:translateY(-2px);box-shadow:0 14px 34px -10px rgba(255,46,136,.6);transition-delay:0s;transition-duration:.2s}
     footer{position:fixed;bottom:18px;font-size:12px;color:rgba(233,233,242,.35)}
-    @keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+    @media (prefers-reduced-motion: reduce){.glow,p,a.btn{transition:none}}
   </style>
 </head>
 <body>
   <div class="glow g1"></div><div class="glow g2"></div>
-  <img src="logo-glitchworks.svg" alt="Glitchworks Studio" />
+  <div class="scan" id="scan"></div>
+  <div id="logo" role="img" aria-label="Glitchworks Studio"></div>
   <p>Indie-Games · Gerade in Arbeit: Expedition Cleaning &amp; Deep Cleaners</p>
   <a class="btn" href="/dashboard/">Team-Login →</a>
   <footer>© 2026 Glitchworks Studio GbR</footer>
+  <noscript><style>p,a.btn{opacity:1;transform:none}</style></noscript>
+  <script>
+  (async () => {
+    const box = document.getElementById('logo');
+    const body = document.body;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const done = () => { body.classList.add('lit', 'ready'); };
+    const fallback = () => { box.innerHTML = '<img class="fallback" src="logo-glitchworks.svg" alt="Glitchworks Studio">'; done(); };
+
+    let svg;
+    try {
+      const txt = await (await fetch('logo-glitchworks.svg', { cache: 'force-cache' })).text();
+      svg = new DOMParser().parseFromString(txt, 'image/svg+xml').documentElement;
+      if (svg.nodeName !== 'svg') throw 0;
+      svg.removeAttribute('width'); svg.removeAttribute('height');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.querySelector('title')?.remove();
+      box.appendChild(document.importNode(svg, true));
+      svg = box.querySelector('svg');
+    } catch { return fallback(); }
+    if (reduce || !svg.animate) return done();
+
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const rx = (r) => parseFloat(r.getAttribute('x')) || 0;
+    const groups = [...svg.querySelectorAll(':scope > g')];
+    // Farbebenen in eigene Hülle legen, damit ihr Versatz (transform-Attribut) erhalten bleibt
+    const wrap = (g) => { const w = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.replaceWith(w); w.appendChild(g); return w; };
+    const isColor = (g) => /00E5FF|FF2E88/i.test(g.getAttribute('fill') || '');
+    const iconGroups = groups.slice(0, 3), wordGroups = groups.slice(3, 6), tagGroup = groups[6];
+    const loose = [...svg.querySelectorAll(':scope > rect')];
+    const colorLayers = [...iconGroups, ...wordGroups].filter(isColor).map(wrap);
+
+    const ease = 'cubic-bezier(.2,.9,.25,1)';
+    const T0 = 250;            // kurzer Moment Dunkelheit
+    const anims = [];
+    const hide = (el) => { el.style.opacity = 0; };
+
+    // 1) Icon: Pixel fliegen aus allen Richtungen ein und rasten ein
+    iconGroups.forEach((g, gi) => {
+      [...g.querySelectorAll('rect')].forEach((r, i) => {
+        hide(r);
+        const d = isColor(g) ? 90 : 0;
+        anims.push(r.animate([
+          { opacity: 0, transform: `translate(${rnd(-260, 260)}px, ${rnd(-200, 200)}px) scale(${rnd(.2, .6)}) rotate(${rnd(-90, 90)}deg)` },
+          { opacity: 1, offset: .55 },
+          { opacity: 1, transform: 'none' }
+        ], { duration: 820, delay: T0 + i * 38 + d, easing: ease, fill: 'forwards' }));
+      });
+    });
+
+    // 2) Schriftzug: Buchstaben-Pixel fallen von links nach rechts ein
+    const W0 = T0 + 520;
+    wordGroups.forEach((g) => {
+      const col = isColor(g);
+      [...g.querySelectorAll('rect')].forEach((r) => {
+        hide(r);
+        const t = (rx(r) - 600) / 870;
+        anims.push(r.animate([
+          { opacity: 0, transform: `translate(${col ? rnd(-40, 40) : 0}px, ${rnd(-70, -30)}px) scaleY(${rnd(1.5, 3)})` },
+          { opacity: 1, transform: 'none' }
+        ], { duration: 520, delay: W0 + t * 760 + rnd(0, 90) + (col ? 60 : 0), easing: ease, fill: 'forwards' }));
+      });
+    });
+
+    // lose Deko-Pixel
+    loose.forEach((r, i) => {
+      hide(r);
+      anims.push(r.animate([{ opacity: 0, transform: 'scale(0)' }, { opacity: 1, transform: 'scale(1.6)', offset: .6 }, { opacity: 1, transform: 'none' }],
+        { duration: 420, delay: W0 + 300 + i * 70, easing: ease, fill: 'forwards' }));
+    });
+
+    // 3) „STUDIO“-Zeile tippt sich ein
+    const S0 = W0 + 900;
+    [...tagGroup.querySelectorAll('rect')].sort((a, b) => rx(a) - rx(b)).forEach((r, i, arr) => {
+      hide(r);
+      const t = (rx(r) - 600) / 634;
+      anims.push(r.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, delay: S0 + t * 520, fill: 'forwards' }));
+    });
+
+    // Glitch-Stoß: Farbebenen springen kurz auseinander, Logo ruckelt
+    const burst = (strength = 1, delay = 0) => {
+      const frames = (k) => Array.from({ length: 7 }, (_, j) => ({
+        transform: j === 6 ? 'none' : `translate(${rnd(-26, 26) * strength * k}px, ${rnd(-6, 6) * strength}px)`
+      }));
+      colorLayers.forEach((L, k) => L.animate(frames(k % 2 ? 1 : -1), { duration: 260, delay, easing: 'steps(7, end)' }));
+      svg.animate([
+        { transform: 'none', filter: 'none' },
+        { transform: `skewX(${rnd(-6, 6) * strength}deg) translateX(${rnd(-8, 8) * strength}px)`, filter: 'brightness(1.6)' },
+        { transform: `translateX(${rnd(-5, 5) * strength}px)`, filter: 'none' },
+        { transform: 'none', filter: 'none' }
+      ], { duration: 220, delay, easing: 'steps(4, end)' });
+    };
+
+    // Scanlinie wischt über den Bildschirm, wenn das Logo komplett ist
+    const sweep = (delay) => document.getElementById('scan').animate(
+      [{ top: '-10px', opacity: 0 }, { opacity: 1, offset: .1 }, { opacity: 1, offset: .85 }, { top: '100%', opacity: 0 }],
+      { duration: 900, delay, easing: 'cubic-bezier(.5,0,.5,1)' });
+
+    burst(1.4, W0 + 1050);
+    sweep(W0 + 1100);
+    setTimeout(() => body.classList.add('lit'), W0 + 900);
+    setTimeout(() => body.classList.add('ready'), W0 + 1350);
+
+    // danach ab und zu ein kleiner Glitch
+    const idle = () => setTimeout(() => { if (!document.hidden) burst(rnd(.35, .8)); idle(); }, rnd(3800, 7500));
+    setTimeout(idle, W0 + 2600);
+
+    // Klick/Tippen aufs Logo = Glitch auf Wunsch
+    box.addEventListener('pointerdown', () => burst(1.2));
+  })();
+  </script>
 </body>
 </html>

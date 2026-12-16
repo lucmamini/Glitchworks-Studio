@@ -1,0 +1,1107 @@
+/* ================= NAL – App-Logik ================= */
+'use strict';
+
+// ---------- Bridge (Desktop) oder Browser-Fallback ----------
+const api = window.NAL_WEB_API || window.nl || (() => {
+  const K = 'nl-portal-data', S = 'nl-portal-settings';
+  const get = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  return {
+    getSettings: async () => ({ ...(get(S) || {}), dataDir: 'Browser (localStorage)', defaultDir: 'Browser (localStorage)' }),
+    setSettings: async (p) => { const s = { ...(get(S) || {}), ...p }; localStorage.setItem(S, JSON.stringify(s)); return s; },
+    load: async () => get(K),
+    save: async (d) => { localStorage.setItem(K, JSON.stringify(d)); return d; },
+    chooseFolder: async () => null, resetFolder: async () => null, openFolder: async () => {},
+    chooseImage: async () => null, onDataChanged: (cb) => { window.__dataCb = cb; },
+    vaultLoad: async () => (get('nl-portal-vault-files') || []), vaultSave: async (o) => { const f = (get('nl-portal-vault-files') || []).filter((x) => !x.own); f.push({ name: 'nal-tresor.browser.json', own: true, data: o }); localStorage.setItem('nl-portal-vault-files', JSON.stringify(f)); return true; },
+    onVaultChanged: (cb) => { window.__vaultCb = cb; },
+    minimize() {}, maximize() {}, close() {}, isDesktop: false,
+  };
+})();
+
+const DEFAULT_TEAM = [
+  { id: 'm-luca', name: 'Luca', c1: '#4fd1ff', c2: '#3a7bff' },
+  { id: 'm-niklas', name: 'Niklas', c1: '#ff8a5c', c2: '#ff4f9a' },
+  { id: 'm-alex', name: 'Alex', c1: '#3ee6a8', c2: '#12a37a' },
+];
+const MEMBER_COLORS = [['#4fd1ff', '#3a7bff'], ['#ff8a5c', '#ff4f9a'], ['#3ee6a8', '#12a37a'], ['#ffc94d', '#ff8a1f'], ['#c78bff', '#7a4fff'], ['#ff6b8b', '#d6336c'], ['#9be15d', '#3cae4a'], ['#7ee0ff', '#2a8bd6']];
+const ALL = 'Alle';
+const team = () => (state.data?.team || DEFAULT_TEAM);
+const PEOPLE_FN = () => team().map((m) => m.name);
+const member = (n) => team().find((m) => m.name === n);
+const STATUS = { todo: 'Offen', doing: 'In Arbeit', done: 'Erledigt' };
+const STATUS_COLOR = { todo: '#8e9bff', doing: '#ffc94d', done: '#3ee6a8' };
+const PRIO = { high: 'Hoch', mid: 'Mittel', low: 'Niedrig' };
+const CATS = ['Programmierung', 'Level-Design', 'Grafik / 3D', 'Sound', 'UI / UX', 'Story', 'Testing', 'Marketing', 'Steam', 'Sonstiges'];
+const COLORS = ['#2fd6e0', '#4f8bff', '#8e6bff', '#d16bff', '#ff5c9a', '#ff8a5c', '#ffc94d', '#3ee6a8'];
+
+// ---------- Icons ----------
+const I = {
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.6 9.6 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
+  dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2"/><circle cx="15.5" cy="15.5" r="1.2"/><circle cx="12" cy="12" r="1.2"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  flag: '<path d="M5 21V4h11l-2 4 2 4H5"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  fire: '<path d="M12 3s5 4.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 1.5-4S9 12 11 12c0-3 1-6 1-9z"/>',
+  alert: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/>',
+  done: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
+  left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+};
+const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
+
+// ---------- Helfer ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const now = () => Date.now();
+const todayStr = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const dayDiff = (ds) => { if (!ds) return null; const a = new Date(ds + 'T00:00:00'), b = new Date(todayStr() + 'T00:00:00'); return Math.round((a - b) / 864e5); };
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const MON_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const fmtDate = (ds) => { if (!ds) return ''; const d = new Date(ds + 'T00:00:00'); return `${d.getDate()}. ${MON_SHORT[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`; };
+const relDue = (ds) => {
+  const n = dayDiff(ds); if (n === null) return '';
+  if (n === 0) return 'Heute'; if (n === 1) return 'Morgen'; if (n === -1) return 'Gestern';
+  if (n < 0) return `${-n} Tage überfällig`; if (n < 7) return `in ${n} Tagen`; return fmtDate(ds);
+};
+const ago = (ts) => {
+  const s = Math.floor((now() - ts) / 1000);
+  if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.floor(s / 60)} Min.`;
+  if (s < 86400) return `vor ${Math.floor(s / 3600)} Std.`; const d = Math.floor(s / 86400); return d === 1 ? 'gestern' : `vor ${d} Tagen`;
+};
+const initials = (p) => (p === ALL ? '∗' : esc(String(p || '?').trim().slice(0, 1).toUpperCase()));
+const grad = (p) => { if (p === ALL) return 'linear-gradient(135deg,#3a7bff,#a98bff,#ff4f9a)'; const m = member(p); return m ? `linear-gradient(135deg,${m.c1},${m.c2})` : 'linear-gradient(135deg,#6b7a90,#3f4a5c)'; };
+const pcolor = (p) => (p === ALL ? '#a98bff' : member(p)?.c1 || '#8b97a8');
+const av = (p, cls = '') => `<span class="av ${cls}" style="background:${grad(p)}" title="${esc(p === ALL ? 'Alle' : p)}">${initials(p)}</span>`;
+const genitive = (n) => (/[sxzß]$/i.test(n) ? `${n}’` : `${n}s`);
+
+// ---------- Zustand ----------
+const state = {
+  me: null, settings: {}, data: null,
+  view: 'projects', projectId: null, tab: 'overview',
+  boardFilter: 'all', search: '', calMonth: null,
+};
+
+function seed() {
+  const t = now();
+  const pid = 'deep-cleaners';
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
+  const mk = (title, assignee, createdBy, status, priority, due, category, description) => ({
+    id: uid(), projectId: pid, title, description, assignee, createdBy, status, priority, due, category,
+    createdAt: t, updatedAt: t, seenBy: { Luca: t, Niklas: t, Alex: t }, doneAt: status === 'done' ? t : null,
+  });
+  return {
+    version: 1, deleted: {}, team: DEFAULT_TEAM.map((m) => ({ ...m, createdAt: 1, updatedAt: 1 })),
+    projects: [{ id: pid, name: 'Deep Cleaners', description: 'Unterwasser-Müllsammelspiel in Unity – Release auf Steam.', color: '#2fd6e0',
+      logo: 'builtin:deepcleaners', createdBy: 'Luca', createdAt: t, updatedAt: t }],
+    tasks: [
+      mk('Beispiel: Spieler-Steuerung unter Wasser', 'Niklas', 'Luca', 'todo', 'high', d(5), 'Programmierung',
+        'Das ist eine Beispiel-Aufgabe – einfach öffnen, ändern oder löschen.'),
+      mk('Beispiel: Erste Zone als Grobentwurf', 'Luca', 'Niklas', 'doing', 'mid', d(9), 'Level-Design',
+        'Auch ein Beispiel. Mit „Neue Aufgabe“ legt ihr eure echten Aufgaben an.'),
+    ],
+  };
+}
+
+// ---------- Migration (alte Versionen: nur Luca & Niklas, „Beide“) ----------
+function migrate(d) {
+  d.deleted = d.deleted || {};
+  if (!Array.isArray(d.team)) d.team = [];
+  // Feste IDs: alle PCs erzeugen dieselben Standard-Mitglieder -> kein Doppeln beim Sync
+  for (const m of DEFAULT_TEAM) if (!d.team.some((x) => x.id === m.id) && !d.deleted[m.id]) { d.team.push({ ...m, createdAt: 1, updatedAt: 1 }); d.__migrated = true; }
+  d.tasks.forEach((t) => { if (t.assignee === 'Beide') { t.assignee = ALL; t.updatedAt = (t.updatedAt || 0) + 1; d.__migrated = true; } });
+  if (state.me && !d.team.some((m) => m.name === state.me)) state.me = null;
+  return d;
+}
+
+// ---------- Speichern / Sync ----------
+// Zwei Datenstände zusammenführen: pro Eintrag gewinnt die neuere Änderung, Gelöschtes bleibt gelöscht.
+// Wichtig: Nie einfach ersetzen – sonst gehen eigene, noch nicht gespeicherte Änderungen verloren.
+function mergeData(a, b) {
+  const out = { ...a, ...b, version: 1, deleted: { ...(a.deleted || {}) } };
+  for (const [id, t] of Object.entries(b.deleted || {})) out.deleted[id] = Math.max(out.deleted[id] || 0, t);
+  for (const key of ['team', 'projects', 'tasks']) {
+    const map = new Map();
+    for (const item of [...(a[key] || []), ...(b[key] || [])]) {
+      const cur = map.get(item.id);
+      if (!cur || (item.updatedAt || 0) > (cur.updatedAt || 0)) map.set(item.id, item);
+    }
+    out[key] = [...map.values()].filter((it) => !(out.deleted[it.id] && out.deleted[it.id] >= (it.updatedAt || 0)));
+  }
+  return out;
+}
+let saveTimer = null, saveFails = 0;
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const before = dataSig(state.data);
+      const merged = await api.save(state.data);
+      if (merged) {
+        const m = migrate(merged); delete m.__migrated;
+        state.data = mergeData(state.data, m);   // was in der Zwischenzeit lokal geändert wurde, bleibt erhalten
+        if (dataSig(state.data) !== before) safeRender();
+      }
+      if (saveFails) toast('Gespeichert');
+      saveFails = 0;
+    } catch (e) {
+      saveFails++;
+      if (saveFails === 1) toast('Speichern hat nicht geklappt – wird automatisch wiederholt …', 'alert');
+      clearTimeout(saveTimer); saveTimer = setTimeout(persist, Math.min(15000, 1500 * saveFails));
+    }
+  }, 120);
+}
+function touch(obj) { obj.updatedAt = now(); obj.updatedBy = state.me; }
+
+api.onDataChanged((d) => {
+  if (!d) return;
+  const inc = migrate(d); delete inc.__migrated;
+  const incoming = mergeData(state.data, inc);          // zusammenführen statt ersetzen
+  if (dataSig(incoming) === dataSig(state.data)) return; // nichts Neues -> nichts tun
+  const before = new Set(state.data.tasks.map((t) => t.id));
+  state.data = incoming;
+  const fresh = d.tasks.filter((t) => !before.has(t.id) && t.createdBy !== state.me && (t.assignee === state.me || t.assignee === ALL));
+  fresh.forEach((t) => {
+    toast(`${t.createdBy} hat dir eine Aufgabe gegeben: ${t.title}`, 'bolt');
+    try { new Notification('NAL – neue Aufgabe', { body: `${t.createdBy}: ${t.title}` }); } catch {}
+  });
+  safeRender();
+});
+
+// Neu zeichnen, außer wenn gerade getippt wird oder ein Fenster offen ist – dann sobald man fertig ist
+let renderPending = false;
+function busy() { const a = document.activeElement; return !!$('#modalRoot').innerHTML || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)); }
+function safeRender() { if (busy()) { renderPending = true; return; } renderPending = false; render(); }
+setInterval(() => { if (renderPending && !busy()) safeRender(); }, 700);
+
+// ---------- Selektoren ----------
+const proj = () => state.data.projects.find((p) => p.id === state.projectId);
+const tasksOf = (pid) => state.data.tasks.filter((t) => t.projectId === pid);
+const isOverdue = (t) => t.status !== 'done' && t.due && dayDiff(t.due) < 0;
+const isNewForMe = (t) => t.createdBy !== state.me && (t.assignee === state.me || t.assignee === ALL) && (!t.seenBy || !t.seenBy[state.me] || t.seenBy[state.me] < t.createdAt);
+const forPerson = (list, p) => list.filter((t) => t.assignee === p || t.assignee === ALL);
+function sortTasks(list) {
+  const st = { doing: 0, todo: 1, done: 2 }, pr = { high: 0, mid: 1, low: 2 };
+  return [...list].sort((a, b) => st[a.status] - st[b.status] || (a.due || '9999').localeCompare(b.due || '9999') || pr[a.priority] - pr[b.priority] || b.createdAt - a.createdAt);
+}
+function matchSearch(t) {
+  const q = state.search.trim().toLowerCase(); if (!q) return true;
+  return [t.title, t.description, t.category, t.assignee].join(' ').toLowerCase().includes(q);
+}
+// Feste Spiel-Logos: Deep Cleaners und Expedition Cleaning (eigenes hochgeladenes Logo hat Vorrang)
+function builtinLogo(p) {
+  if (p.logo === 'builtin:deepcleaners' || (!p.logo && /deep\s*clean/i.test(p.name))) return 'logo-deepcleaners.png';
+  if (p.logo === 'builtin:expedition' || (!p.logo && /exp[e]?dition\s*clean/i.test(p.name))) return 'logo-expedition.png';
+  return null;
+}
+function projLogo(p, cls = 'proj-logo') {
+  const bl = builtinLogo(p);
+  if (bl) return `<img class="${cls}" src="${bl}" alt="">`;
+  if (p.logo && p.logo.startsWith('data:')) return `<img class="${cls}" src="${p.logo}" alt="">`;
+  return `<div class="${cls}" style="background:linear-gradient(135deg,${p.color},${p.color}55)">${esc(p.name.slice(0, 1).toUpperCase())}</div>`;
+}
+
+// ---------- Rendering ----------
+let lastViewKey = '';
+const dataSig = (d) => { try { return JSON.stringify(d); } catch { return Math.random().toString(); } };
+function render() {
+  const app = $('#app');
+  const key = [state.me, state.view, state.projectId, state.tab, state.boardFilter].join('|');
+  const same = key === lastViewKey; lastViewKey = key;
+  document.body.classList.toggle('quiet', same);
+  const scrolls = same ? $$('.view, .projects-screen, .task-list, .sidebar').map((el) => el.scrollTop) : null;
+  renderInner(app);
+  if (scrolls) $$('.view, .projects-screen, .task-list, .sidebar').forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
+}
+function renderInner(app) {
+  document.documentElement.style.setProperty('--proj', proj()?.color || '#2fd6e0');
+  $('#tbCrumb').textContent = state.view === 'vault' ? 'Passwort-Tresor' : state.view === 'appsettings' ? 'Einstellungen' : state.view === 'workspace' && proj() ? proj().name : '';
+  renderSync();
+  if (!state.me) { app.innerHTML = viewOnboard(); bindOnboard(); return; }
+  if (state.view === 'vault') { app.innerHTML = viewVault(); bindVault(); return; }
+  if (state.view === 'appsettings') { app.innerHTML = viewAppSettings(); bindAppSettings(); $('#settingsBack').onclick = () => { state.view = 'projects'; render(); }; return; }
+  if (state.view === 'projects' || !proj()) { state.view = 'projects'; app.innerHTML = viewProjects(); bindProjects(); return; }
+  app.innerHTML = viewWorkspace(); bindWorkspace();
+}
+
+function renderSync() {
+  const pill = $('#syncPill');
+  if (api.isWeb) { const st = window.__nalOnline || 'Online verbunden'; pill.classList.toggle('shared', st === 'Online verbunden'); $('#syncText').textContent = st; pill.title = api.user?.email || ''; return; }
+  const dir = state.settings.dataDir || '';
+  const shared = api.isDesktop && dir && dir !== state.settings.defaultDir;
+  pill.classList.toggle('shared', !!shared);
+  $('#syncText').textContent = shared ? 'Gemeinsamer Ordner verbunden' : 'Nur lokal gespeichert';
+  pill.title = dir;
+}
+
+// Onboarding
+function viewOnboard() {
+  return `<div class="center-screen"><div class="glass onboard">
+    <img class="big-word" src="logo-nal-wordmark.svg" alt="NAL">
+    <h1>Willkommen im Team-Portal</h1>
+    <p>Das Projekt-Cockpit für euer Team. Wer sitzt an diesem PC?</p>
+    <div class="who" style="grid-template-columns:repeat(${Math.min(PEOPLE_FN().length, 4)},1fr)">
+      ${PEOPLE_FN().map((p) => `<div class="glass who-card" data-who="${esc(p)}">${av(p)}<b>${esc(p)}</b><span>Ich bin ${esc(p)}</span></div>`).join('')}
+    </div>
+    <img class="gw-onboard" src="logo-glitchworks.svg" alt="Glitchworks Studio"></div></div>`;
+}
+function bindOnboard() {
+  $$('[data-who]').forEach((el) => el.onclick = async () => {
+    state.me = el.dataset.who; await api.setSettings({ me: state.me });
+    // Web: Login-E-Mail mit dieser Person verknüpfen -> beim nächsten Mal automatisch erkannt
+    const m = member(state.me);
+    if (api.isWeb && api.user?.email && m && !m.email) { m.email = api.user.email.toLowerCase(); touch(m); persist(); }
+    render();
+  });
+}
+
+// Projektauswahl
+function viewProjects() {
+  const h = new Date().getHours();
+  const greet = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
+  const cards = state.data.projects.map((p, i) => {
+    const ts = tasksOf(p.id), done = ts.filter((t) => t.status === 'done').length;
+    const open = ts.length - done, over = ts.filter(isOverdue).length, mine = forPerson(ts, state.me).filter((t) => t.status !== 'done').length;
+    const pct = ts.length ? Math.round(done / ts.length * 100) : 0;
+    return `<div class="glass proj-card" data-open="${p.id}" style="--c:${p.color};animation-delay:${i * 60}ms">
+      <div class="pc-top">${projLogo(p)}<div><h3>${esc(p.name)}</h3><span class="chip" style="margin-top:6px">${ts.length} Aufgaben</span></div></div>
+      <div class="desc">${esc(p.description || 'Keine Beschreibung')}</div>
+      <div class="pc-stats"><span><b>${open}</b>offen</span><span><b>${mine}</b>für dich</span><span><b style="color:${over ? 'var(--bad)' : 'inherit'}">${over}</b>überfällig</span><span style="margin-left:auto"><b>${pct}%</b></span></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+    </div>`;
+  }).join('');
+  return `<div class="projects-screen">
+    <div class="ps-head"><div>
+      <div class="hello">${av(state.me)} ${greet}, ${state.me}</div>
+      <h1>Welches <em>Projekt</em> heute?</h1></div>
+      <div class="row-btns"><button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
+        <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
+    </div>
+    <div class="ps-grid">${cards}
+      <div class="glass proj-card add" id="newProj" style="animation-delay:${state.data.projects.length * 60}ms">
+        <div class="plus">${ic('plus')}</div><b style="font-size:16px">Neues Projekt</b><span class="hint">Weitere Spiele oder Ideen anlegen</span>
+      </div>
+    </div>
+    <footer class="gw-foot"><span>Team-Portal von</span><img src="logo-glitchworks.svg" alt="Glitchworks Studio"></footer>
+    </div>`;
+}
+function bindProjects() {
+  $$('[data-open]').forEach((el) => el.onclick = () => { state.projectId = el.dataset.open; state.view = 'workspace'; state.tab = 'overview'; state.search = ''; render(); });
+  $('#newProj').onclick = () => openProjectModal();
+  if ($('#switchUser')) $('#switchUser').onclick = switchUser;
+  $('#openSettings').onclick = () => { state.view = 'appsettings'; render(); };
+  $('#openVault').onclick = () => { state.view = 'vault'; render(); };
+}
+function switchUser() {
+  modal(`<h2>Wer bist du?<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="who" style="margin-top:22px;grid-template-columns:repeat(${Math.min(PEOPLE_FN().length, 4)},1fr)">${PEOPLE_FN().map((p) => `<div class="glass who-card ${p === state.me ? 'cur' : ''}" data-pick="${esc(p)}">${av(p)}<b>${esc(p)}</b></div>`).join('')}</div>`,
+  (root, close) => $$('[data-pick]', root).forEach((el) => el.onclick = async () => {
+    state.me = el.dataset.pick; await api.setSettings({ me: state.me }); close(); toast(`Angemeldet als ${state.me}`); render();
+  }));
+}
+
+// Workspace
+function viewWorkspace() {
+  const p = proj(), ts = tasksOf(p.id);
+  const mineOpen = forPerson(ts, state.me).filter((t) => t.status !== 'done').length;
+  const newCount = ts.filter(isNewForMe).length;
+  const tabs = [
+    ['overview', 'home', 'Übersicht', newCount ? `<span class="count hot">${newCount} neu</span>` : ''],
+    ['board', 'board', 'Board', `<span class="count">${ts.filter((t) => t.status !== 'done').length}</span>`],
+    ['calendar', 'cal', 'Kalender', ''],
+    ['settings', 'gear', 'Einstellungen', ''],
+  ];
+  const titles = { overview: ['Übersicht', `${mineOpen} offene ${mineOpen===1?'Aufgabe':'Aufgaben'} für dich · ${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}`],
+    board: ['Board', 'Aufgaben per Drag & Drop verschieben'], calendar: ['Kalender', 'Alle Deadlines im Blick'], settings: ['Einstellungen', 'Projekt & App'] };
+  const [tt, sub] = titles[state.tab];
+  return `<div class="ws">
+    <aside class="glass sidebar">
+      <div class="sb-proj">${projLogo(p)}<div><b>${esc(p.name)}</b><span>${ts.length} Aufgaben</span></div></div>
+      <nav class="nav">${tabs.map(([k, i, l, c]) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}">${ic(i)} ${l} ${c}</button>`).join('')}</nav>
+      <div class="nav-sec">Team</div>
+      <nav class="nav">${PEOPLE_FN().map((x) => `<button data-person="${esc(x)}">${av(x)} ${esc(x)}<span class="count">${forPerson(ts, x).filter((t) => t.status !== 'done').length}</span></button>`).join('')}</nav>
+      <div class="sb-foot">
+        <button class="btn ghost" id="backProj">${ic('grid')} Alle Projekte</button>
+        <div class="me">${av(state.me, 'lg')}<div><b>${state.me}</b><span>angemeldet</span></div><button class="icon-btn" id="switchUser" style="margin-left:auto" title="Benutzer wechseln">${ic('swap')}</button></div>
+      </div>
+    </aside>
+    <section class="content">
+      <div class="topbar"><div><h2>${tt}</h2><div class="sub">${sub}</div></div>
+        ${state.tab !== 'settings' ? `<div class="search">${ic('search')}<input class="input" id="search" placeholder="Aufgaben durchsuchen…" value="${esc(state.search)}"></div>
+        <button class="btn primary" id="newTask">${ic('plus')} Neue Aufgabe</button>` : ''}
+      </div>
+      <div class="view" id="view">${state.tab === 'overview' ? viewOverview(ts) : state.tab === 'board' ? viewBoard(ts) : state.tab === 'calendar' ? viewCalendar(ts) : viewSettings(p)}</div>
+    </section></div>`;
+}
+
+function taskCard(t, opts = {}) {
+  const over = isOverdue(t), n = dayDiff(t.due);
+  const dueChip = t.due ? `<span class="chip ${over ? 'overdue' : (n !== null && n <= 2 && t.status !== 'done') ? 'soon' : ''}">${ic('clock')} ${relDue(t.due)}</span>` : '';
+  const showAssignee = opts.assignee !== false;
+  return `<div class="task ${t.status}" data-task="${t.id}" ${opts.drag ? 'draggable="true"' : ''}>
+    <div class="check" data-toggle="${t.id}" title="${t.status === 'done' ? 'Wieder öffnen' : 'Als erledigt markieren'}">${ic('check')}</div>
+    <div class="t-body">
+      <div class="t-title">${isNewForMe(t) ? '<span class="new-dot" title="Neu für dich"></span>' : ''}${esc(t.title)}</div>
+      ${t.description ? `<div class="t-desc">${esc(t.description)}</div>` : ''}
+      <div class="t-meta">
+        ${showAssignee ? av(t.assignee) : ''}
+        <span class="chip ${t.priority}">${ic('flag')} ${PRIO[t.priority]}</span>
+        ${dueChip}
+        ${t.category ? `<span class="chip">${esc(t.category)}</span>` : ''}
+        ${t.status === 'doing' && !opts.drag ? `<span class="chip mid">${ic('play')} In Arbeit</span>` : ''}
+        ${t.createdBy !== t.assignee ? `<span class="from">von ${t.createdBy}</span>` : ''}
+      </div>
+    </div></div>`;
+}
+const emptyBox = (txt) => `<div class="empty">${ic('done')}<br>${txt}</div>`;
+
+function viewOverview(all) {
+  const ts = all.filter(matchSearch);
+  const done = all.filter((t) => t.status === 'done').length, pct = all.length ? Math.round(done / all.length * 100) : 0;
+  const cnt = (s) => all.filter((t) => t.status === s).length;
+  const over = all.filter(isOverdue).length;
+  const dueWeek = all.filter((t) => t.status !== 'done' && t.due && dayDiff(t.due) >= 0 && dayDiff(t.due) <= 7).length;
+  const C = 2 * Math.PI * 46;
+  const personPct = (p) => { const l = forPerson(all, p); return l.length ? Math.round(l.filter((t) => t.status === 'done').length / l.length * 100) : 0; };
+  const kpi = (label, icon, val, foot, color) => `<div class="glass kpi"><div class="k-label"><span class="k-ic" style="color:${color}">${ic(icon)}</span>${label}</div><div class="k-val">${val}</div><div class="k-foot">${foot}</div></div>`;
+
+  const col = (p) => {
+    const list = sortTasks(forPerson(ts, p));
+    const open = list.filter((t) => t.status !== 'done'), fin = list.filter((t) => t.status === 'done').slice(0, 3);
+    return `<div class="glass panel person" style="--pc:${pcolor(p)}">
+      <div class="panel-h">${av(p, 'lg')}<div><h3>${esc(genitive(p))} Aufgaben</h3><div class="meta">${open.length} offen · ${list.length - open.length} erledigt</div></div>
+        <button class="btn" data-new-for="${esc(p)}" title="Neue Aufgabe für ${esc(p)}">${ic('plus')} ${p === state.me ? 'Mir' : esc(p)}</button></div>
+      <div class="task-list">${open.length ? open.map((t) => taskCard(t, { assignee: t.assignee === ALL })).join('') : emptyBox(`${esc(p)} hat gerade nichts offen.`)}
+      ${fin.length ? `<div class="nav-sec" style="padding-left:4px">Zuletzt erledigt</div>${fin.map((t) => taskCard(t, { assignee: false })).join('')}` : ''}</div>
+    </div>`;
+  };
+
+  const upcoming = sortTasks(all.filter((t) => t.status !== 'done' && t.due)).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 6);
+  const acts = [...all].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6);
+  const actText = (t) => t.status === 'done' ? 'erledigt' : t.updatedAt - t.createdAt < 2000 ? `erstellt für ${t.assignee}` : 'aktualisiert';
+
+  return `
+  <svg width="0" height="0" style="position:absolute"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#8d929c"/></linearGradient></defs></svg>
+  <div class="kpis">
+    <div class="glass kpi progress">
+      <div class="ring"><svg viewBox="0 0 108 108"><circle class="track" cx="54" cy="54" r="46"/><circle class="val" cx="54" cy="54" r="46" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg><b>${pct}%</b></div>
+      <div class="split"><div class="k-label" style="margin-bottom:4px">Projektfortschritt</div>
+        ${PEOPLE_FN().map((p) => `<div class="row">${av(p)} <div class="bar mini" style="--c:${pcolor(p)}"><i style="width:${personPct(p)}%"></i></div><b>${personPct(p)}%</b></div>`).join('')}
+      </div>
+    </div>
+    ${kpi('Offen', 'list', cnt('todo'), `${dueWeek} fällig in 7 Tagen`, '#8e9bff')}
+    ${kpi('In Arbeit', 'play', cnt('doing'), 'gerade aktiv', '#ffc94d')}
+    ${kpi('Erledigt', 'done', done, `von ${all.length} gesamt`, '#3ee6a8')}
+    ${kpi('Überfällig', 'alert', over, over ? 'bitte anschauen' : 'alles im Plan', over ? '#ff5c7a' : '#3ee6a8')}
+  </div>
+  <div class="people-grid" style="--n:${PEOPLE_FN().length}">
+    ${[state.me, ...PEOPLE_FN().filter((p) => p !== state.me)].filter((p) => member(p)).map(col).join('')}
+  </div>
+  <div class="grid-side">
+      <div class="glass panel"><div class="panel-h">${ic('clock')}<h3>Nächste Deadlines</h3></div>
+        <div class="timeline">${upcoming.length ? upcoming.map((t) => { const n = dayDiff(t.due), d = new Date(t.due + 'T00:00:00');
+          return `<div class="tl-item" data-task="${t.id}"><div class="tl-date ${n < 0 ? 'overdue' : n === 0 ? 'today' : ''}"><b>${d.getDate()}</b><span>${MON_SHORT[d.getMonth()]}</span></div>
+            <div><div class="tl-t">${esc(t.title)}</div><div class="tl-s">${av(t.assignee)} ${relDue(t.due)}</div></div></div>`; }).join('') : emptyBox('Keine Deadlines gesetzt.')}</div>
+      </div>
+      <div class="glass panel"><div class="panel-h">${ic('bolt')}<h3>Letzte Aktivität</h3></div>
+        <div class="activity">${acts.length ? acts.map((t) => `<div class="act">${av(t.updatedBy || t.createdBy)}<div><b>${esc(t.title)}</b> ${actText(t)}<small>${ago(t.updatedAt)}</small></div></div>`).join('') : emptyBox('Noch nichts passiert.')}</div>
+      </div>
+  </div>`;
+}
+
+function viewBoard(all) {
+  let ts = all.filter(matchSearch);
+  if (state.boardFilter !== 'all') ts = forPerson(ts, state.boardFilter);
+  const f = [['all', 'Alle'], ...PEOPLE_FN().map((p) => [p, p])];
+  return `<div class="board-filters"><div class="seg" style="width:auto;min-width:${130 * (PEOPLE_FN().length + 1)}px">${f.map(([k, l]) => `<button class="${state.boardFilter === k ? 'on' : ''}" data-filter="${esc(k)}">${k !== 'all' ? av(k) : ic('user')} ${esc(l)}</button>`).join('')}</div>
+    <span class="hint">Tipp: Karten zwischen den Spalten ziehen, um den Status zu ändern.</span></div>
+  <div class="board">${Object.entries(STATUS).map(([s, label]) => {
+    const list = sortTasks(ts.filter((t) => t.status === s));
+    return `<div class="glass col" data-col="${s}"><div class="col-h"><span class="pill" style="background:${STATUS_COLOR[s]};box-shadow:0 0 10px ${STATUS_COLOR[s]}"></span>${label}<span class="n">${list.length}</span>
+      <button class="icon-btn" data-new-status="${s}" title="Aufgabe hinzufügen">${ic('plus')}</button></div>
+      <div class="task-list">${list.map((t) => taskCard(t, { drag: true })).join('') || `<div class="empty">Hierher ziehen</div>`}</div></div>`;
+  }).join('')}</div>`;
+}
+
+function viewCalendar(all) {
+  const ts = all.filter(matchSearch);
+  const base = state.calMonth || (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+  state.calMonth = base;
+  const y = base.getFullYear(), m = base.getMonth();
+  const startOffset = (new Date(y, m, 1).getDay() + 6) % 7;
+  const start = new Date(y, m, 1 - startOffset);
+  const cells = [];
+  const total = Math.ceil((startOffset + new Date(y, m + 1, 0).getDate()) / 7) * 7;
+  for (let i = 0; i < total; i++) {
+    const d = new Date(start); d.setDate(start.getDate() + i);
+    const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const evs = ts.filter((t) => t.due === ds);
+    cells.push(`<div class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${ds === todayStr() ? 'today' : ''}" data-day="${ds}"><div class="d">${d.getDate()}</div>
+      ${evs.slice(0, 4).map((t) => `<div class="cal-ev ${t.status === 'done' ? 'done' : ''}" style="border-color:${pcolor(t.assignee)}" data-task="${t.id}" title="${esc(t.title)} – ${esc(t.assignee)}">${esc(t.title)}</div>`).join('')}
+      ${evs.length > 4 ? `<div class="hint">+${evs.length - 4} weitere</div>` : ''}</div>`);
+  }
+  return `<div class="cal-head"><button class="icon-btn" id="calPrev">${ic('left')}</button><h3>${MONTHS[m]} ${y}</h3><button class="icon-btn" id="calNext">${ic('right')}</button>
+    <button class="btn" id="calToday" style="margin-left:6px">Heute</button>
+    <span style="margin-left:auto;display:flex;gap:14px" class="hint">${[...PEOPLE_FN(), ALL].map((p) => `<span style="display:flex;align-items:center;gap:6px">${av(p)}${esc(p)}</span>`).join('')}</span></div>
+  <div class="glass cal"><div class="cal-grid">${DOW.map((d) => `<div class="cal-dow">${d}</div>`).join('')}${cells.join('')}</div></div>
+  <p class="hint" style="margin-top:10px">Doppelklick auf einen Tag legt eine Aufgabe mit diesem Datum an.</p>`;
+}
+
+function viewSettings(p) {
+  const s = state.settings;
+  return `<div class="settings">
+    <div class="glass panel"><div class="panel-h" style="padding:0">${ic('gear')}<h3>Projekt</h3></div>
+      <div class="logo-edit">${projLogo(p)}<div class="row-btns"><button class="btn" id="pickLogo">${ic('image')} Logo hochladen</button>
+        ${p.logo ? `<button class="btn ghost" id="clearLogo">Entfernen</button>` : ''}</div></div>
+      <div class="field"><label>Name</label><input class="input" id="pName" value="${esc(p.name)}"></div>
+      <div class="field"><label>Beschreibung</label><textarea class="input" id="pDesc" style="min-height:80px">${esc(p.description)}</textarea></div>
+      <div class="field"><label>Farbe</label><div class="swatches">${COLORS.map((c) => `<span class="swatch ${p.color === c ? 'on' : ''}" data-color="${c}" style="background:${c};color:${c}"></span>`).join('')}</div></div>
+      <div class="row-btns"><button class="btn primary" id="saveProj">${ic('check')} Speichern</button><span style="flex:1"></span><button class="btn danger" id="delProj">${ic('trash')} Projekt löschen</button></div>
+    </div>
+    ${appPanels()}
+    </div></div>`;
+}
+
+
+// Allgemeine App-Einstellungen (Sync, Benutzer, Team, Version) – im Projekt und im Hauptmenü
+function appPanels(cls = 'settings-col') {
+  const s = state.settings;
+  return `<div class="${cls}">
+      ${api.isWeb ? `<div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Konto & Online-Sync</h3></div>
+        <p class="hint">Alles wird online gespeichert und ist sofort bei allen im Team – am PC und am Handy. Der Passwort-Tresor wird vorher auf deinem Gerät verschlüsselt.</p>
+        <div class="field"><label>Angemeldet als</label><div class="path">${esc(api.user?.email || '')}</div></div>
+        <div class="row-btns"><button class="btn" id="changePw">${ic('key')} Passwort ändern</button><button class="btn danger" id="logout">${ic('back')} Abmelden</button></div>
+      </div>` : `<div class="glass panel"><div class="panel-h" style="padding:0">${ic('folder')}<h3>Gemeinsamer Ordner (SharePoint)</h3></div>
+        <p class="hint">Damit alle im Team dieselben Aufgaben sehen, wählt <b>jeder</b> denselben geteilten Ordner – am besten einen SharePoint-Ordner, der über OneDrive mit dem PC synchronisiert ist. Dort liegen eure Aufgaben (<b>nl-portal-data.json</b>) und die aktuelle App-Version (<b>nl-portal-app</b>). Änderungen der anderen kommen nach ein paar Sekunden an, neue Versionen automatisch beim Start.</p>
+        <div class="field"><label>Aktueller Speicherort</label><div class="path">${esc(s.dataDir || '')}</div></div>
+        <div class="row-btns"><button class="btn primary" id="chooseFolder">${ic('folder')} Geteilten Ordner wählen</button>
+          <button class="btn" id="openFolder">Ordner öffnen</button>
+          ${s.dataDir && s.dataDir !== s.defaultDir ? `<button class="btn ghost" id="resetFolder">Zurück auf lokal</button>` : ''}</div>
+      </div>`}
+      <div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Benutzer</h3></div>
+        <p class="hint">${api.isWeb ? 'Du bist im Team (wird über deine Login-E-Mail erkannt):' : 'An diesem PC angemeldet als:'}</p>
+        <div class="seg">${PEOPLE_FN().map((x) => `<button class="${state.me === x ? 'on' : ''}" data-me="${esc(x)}">${av(x)} ${esc(x)}</button>`).join('')}</div>
+      </div>
+      <div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Team</h3><span class="meta">${team().length} Mitglieder</span></div>
+        <div class="team-list">${team().map((m) => `<div class="team-row">${av(m.name)}<b>${esc(m.name)}</b>
+          ${api.isWeb ? `<input class="input mail-in" data-mail="${m.id}" value="${esc(m.email || '')}" placeholder="Login-E-Mail" type="email">` : ''}
+          <span class="meta">${state.data.tasks.filter((t) => t.assignee === m.name && t.status !== 'done').length} offen</span>
+          ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
+        <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
+        <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Neue Logins legt Luca in Supabase an; hier die passende E-Mail eintragen.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.0.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+          ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
+      </div>
+    </div>`;
+}
+
+function viewAppSettings() {
+  return `<div class="projects-screen">
+    <div class="ps-head"><div>
+      <div class="hello"><button class="btn ghost" id="settingsBack" style="padding:6px 10px 6px 6px">${ic('back')} Hauptmenü</button></div>
+      <h1>Einstellungen</h1></div>
+    </div>
+    ${appPanels('settings-grid')}
+  </div>`;
+}
+
+function bindAppSettings() {
+  if ($('#logout')) $('#logout').onclick = () => api.logout();
+  if ($('#changePw')) $('#changePw').onclick = () => modal(`<h2>Passwort ändern<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <form class="form" id="cpForm"><div class="field"><label>Neues Passwort</label><input class="input" type="password" id="cp1" autocomplete="new-password" minlength="10"></div>
+    <div class="field"><label>Wiederholen</label><input class="input" type="password" id="cp2" autocomplete="new-password"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-cancel>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div><p class="hint" id="cpMsg"></p></form>`,
+    (root, close) => { $('#cpForm', root).onsubmit = async (e) => { e.preventDefault(); const a = $('#cp1', root).value, b = $('#cp2', root).value;
+      if (a.length < 10) return ($('#cpMsg', root).textContent = 'Mindestens 10 Zeichen.'); if (a !== b) return ($('#cpMsg', root).textContent = 'Stimmen nicht überein.');
+      try { await api.changePassword(a); close(); toast('Passwort geändert'); } catch (ex) { $('#cpMsg', root).textContent = ex.message; } }; });
+  $$('[data-mail]').forEach((inp) => inp.onchange = () => { const m = team().find((x) => x.id === inp.dataset.mail); if (!m) return; m.email = inp.value.trim().toLowerCase(); touch(m); persist(); toast('E-Mail gespeichert'); });
+  if ($('#chooseFolder')) $('#chooseFolder').onclick = async () => {
+    if (!api.isDesktop) return toast('Nur in der Desktop-App verfügbar', 'alert');
+    const r = await api.chooseFolder(); if (!r) return;
+    state.settings = await api.getSettings(); if (r.data) state.data = migrate(r.data); toast('Gemeinsamer Ordner verbunden'); render(); setTimeout(() => api.reload?.(), 900);
+  };
+  if ($('#openFolder')) $('#openFolder').onclick = () => api.openFolder();
+  if ($('#checkUpd')) $('#checkUpd').onclick = () => api.reload();
+  if ($('#resetFolder')) $('#resetFolder').onclick = async () => { const r = await api.resetFolder(); state.settings = await api.getSettings(); if (r?.data) state.data = migrate(r.data); render(); setTimeout(() => api.reload?.(), 300); };
+  $$('[data-me]').forEach((b) => b.onclick = async () => { state.me = b.dataset.me; await api.setSettings({ me: state.me }); render(); });
+  const addM = () => {
+    const name = $('#newMember').value.trim().slice(0, 24);
+    if (!name) return $('#newMember').focus();
+    if (member(name)) return toast(`${name} ist schon im Team`, 'alert');
+    const [c1, c2] = MEMBER_COLORS[team().length % MEMBER_COLORS.length];
+    const m = { id: 'm-' + uid(), name, c1, c2, createdAt: now() }; touch(m);
+    state.data.team.push(m); persist(); render(); toast(`${name} ist jetzt im Team`);
+  };
+  $('#addMember').onclick = addM; $('#newMember').onkeydown = (e) => { if (e.key === 'Enter') addM(); };
+  $$('[data-rm-member]').forEach((b) => b.onclick = () => {
+    const m = team().find((x) => x.id === b.dataset.rmMember);
+    confirmModal(`${esc(m.name)} aus dem Team entfernen?`, 'Bestehende Aufgaben bleiben erhalten und können neu zugewiesen werden.', () => {
+      state.data.deleted[m.id] = now(); state.data.team = state.data.team.filter((x) => x.id !== m.id); persist(); render();
+    });
+  });
+}
+
+// ---------- Events Workspace ----------
+function bindWorkspace() {
+  const p = proj();
+  $$('[data-tab]').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; render(); });
+  $$('[data-person]').forEach((b) => b.onclick = () => { state.tab = 'board'; state.boardFilter = b.dataset.person; render(); });
+  $('#backProj').onclick = () => { state.view = 'projects'; render(); };
+  $('#switchUser').onclick = switchUser;
+  const nt = $('#newTask'); if (nt) nt.onclick = () => openTaskModal();
+  const se = $('#search');
+  if (se) se.oninput = (e) => { state.search = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#search'); n.focus(); n.setSelectionRange(pos, pos); };
+
+  $$('[data-task]').forEach((el) => el.onclick = (e) => { if (e.target.closest('[data-toggle]')) return; openTaskModal(state.data.tasks.find((t) => t.id === el.dataset.task)); });
+  $$('[data-toggle]').forEach((el) => el.onclick = (e) => {
+    e.stopPropagation(); const t = state.data.tasks.find((x) => x.id === el.dataset.toggle);
+    t.status = t.status === 'done' ? 'todo' : 'done'; t.doneAt = t.status === 'done' ? now() : null; markSeen(t); touch(t);
+    if (t.status === 'done') toast(`Erledigt: ${t.title}`); persist(); render();
+  });
+  $$('[data-new-for]').forEach((b) => b.onclick = () => openTaskModal(null, { assignee: b.dataset.newFor }));
+  $$('[data-new-status]').forEach((b) => b.onclick = () => openTaskModal(null, { status: b.dataset.newStatus, assignee: state.boardFilter !== 'all' ? state.boardFilter : state.me }));
+  $$('[data-filter]').forEach((b) => b.onclick = () => { state.boardFilter = b.dataset.filter; render(); });
+
+  // Drag & Drop (Board)
+  $$('.task[draggable]').forEach((el) => {
+    el.ondragstart = (e) => { e.dataTransfer.setData('text/plain', el.dataset.task); el.classList.add('dragging'); };
+    el.ondragend = () => el.classList.remove('dragging');
+  });
+  $$('[data-col]').forEach((col) => {
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add('drag-over'); };
+    col.ondragleave = (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over'); };
+    col.ondrop = (e) => {
+      e.preventDefault(); col.classList.remove('drag-over');
+      const t = state.data.tasks.find((x) => x.id === e.dataTransfer.getData('text/plain'));
+      if (t && t.status !== col.dataset.col) { t.status = col.dataset.col; t.doneAt = t.status === 'done' ? now() : null; markSeen(t); touch(t); persist(); render(); }
+    };
+  });
+
+  // Kalender
+  const cm = (d) => { state.calMonth = new Date(state.calMonth.getFullYear(), state.calMonth.getMonth() + d, 1); render(); };
+  if ($('#calPrev')) { $('#calPrev').onclick = () => cm(-1); $('#calNext').onclick = () => cm(1); $('#calToday').onclick = () => { state.calMonth = null; render(); }; }
+  $$('[data-day]').forEach((el) => el.ondblclick = () => openTaskModal(null, { due: el.dataset.day }));
+  // Handy: Tipp auf einen Tag zeigt dessen Aufgaben
+  if (matchMedia('(max-width: 820px)').matches) $$('[data-day]').forEach((el) => el.onclick = (e) => {
+    e.stopPropagation();
+    const ds = el.dataset.day, list = sortTasks(tasksOf(state.projectId).filter((t) => t.due === ds));
+    modal(`<h2>${fmtDate(ds)}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+      <div class="task-list" style="margin-top:16px">${list.length ? list.map((t) => taskCard(t)).join('') : '<div class="empty">Keine Aufgaben an diesem Tag.</div>'}</div>
+      <div class="actions" style="margin-top:16px"><span class="spacer"></span><button class="btn primary" id="dayNew">${ic('plus')} Aufgabe für diesen Tag</button></div>`,
+    (root, close) => {
+      $('#dayNew', root).onclick = () => { close(); openTaskModal(null, { due: ds }); };
+      $$('[data-task]', root).forEach((c) => c.onclick = () => { close(); openTaskModal(state.data.tasks.find((t) => t.id === c.dataset.task)); });
+    });
+  });
+
+  // Einstellungen
+  if (state.tab === 'settings') {
+    let color = p.color;
+    $$('[data-color]').forEach((s) => s.onclick = () => { color = s.dataset.color; $$('[data-color]').forEach((x) => x.classList.toggle('on', x === s)); document.documentElement.style.setProperty('--proj', color); });
+    $('#saveProj').onclick = () => { const p = proj(); if (!p) return; p.name = $('#pName').value.trim() || p.name; p.description = $('#pDesc').value.trim(); p.color = color; touch(p); persist(); toast('Projekt gespeichert'); render(); };
+    $('#pickLogo').onclick = async () => {
+      const r = await api.chooseImage();
+      if (!api.isDesktop && !api.isWeb) return toast('Logo-Upload nur in der Desktop-App', 'alert');
+      if (r?.error) return toast(r.error, 'alert'); if (r?.dataUrl) { const p = proj(); p.logo = r.dataUrl; touch(p); persist(); render(); toast('Logo aktualisiert'); }
+    };
+    if ($('#clearLogo')) $('#clearLogo').onclick = () => { p.logo = ''; touch(p); persist(); render(); };
+    $('#delProj').onclick = () => confirmModal(`Projekt „${esc(p.name)}“ löschen?`, 'Alle Aufgaben in diesem Projekt werden ebenfalls gelöscht – auch bei deinem Teampartner.', () => {
+      const t = now(); state.data.deleted[p.id] = t; tasksOf(p.id).forEach((x) => state.data.deleted[x.id] = t);
+      state.data.projects = state.data.projects.filter((x) => x.id !== p.id); state.data.tasks = state.data.tasks.filter((x) => x.projectId !== p.id);
+      state.view = 'projects'; persist(); render();
+    });
+    bindAppSettings();
+  }
+
+  // Gesehene neue Aufgaben in der Übersicht nach kurzer Zeit als gelesen markieren
+  if (state.tab === 'overview') {
+    const fresh = tasksOf(p.id).filter(isNewForMe);
+    if (fresh.length) setTimeout(() => { fresh.forEach((t) => markSeen(t)); persist(); }, 6000);
+  }
+}
+function markSeen(t) { t.seenBy = { ...(t.seenBy || {}), [state.me]: now() }; }
+
+
+// =====================================================================
+// ---------- Passwort-Tresor ----------
+// Verschlüsselung komplett hier in der App (WebCrypto):
+//   Master-Passwort --PBKDF2-SHA256, 600.000 Runden, zufälliges Salt--> AES-256-GCM-Schlüssel
+//   Jeder Eintrag wird einzeln mit eigenem Zufalls-IV verschlüsselt (Titel, Benutzer, Passwort, URL, Notizen).
+// Auf OneDrive landen nur verschlüsselte Daten (nal-tresor.<PC>.json). Das Master-Passwort
+// wird nirgends gespeichert – vergessen = Tresor nicht mehr zu öffnen.
+// =====================================================================
+const VAULT_ITER = 600000;
+const VAULT_CHECK = 'NAL-TRESOR-OK';
+const AUTO_LOCK_MS = 5 * 60 * 1000;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
+const unb64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
+
+const vault = { status: 'unknown', key: null, header: null, records: new Map(), items: [], foreign: 0,
+  lastActivity: 0, show: new Set(), search: '', busy: false };
+
+async function deriveKey(password, saltB64, iterations) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(saltB64), iterations },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(key, text) {
+  const iv = rnd(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(text));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+async function open_(key, box) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct));
+  return dec.decode(pt);
+}
+
+// Alle Tresor-Dateien lesen und zusammenführen (pro Eintrag gewinnt die neuere Änderung)
+async function vaultReadAll() {
+  const files = (await api.vaultLoad?.()) || [];
+  const valid = files.map((f) => f.data).filter((d) => d && d.kind === 'nal-tresor' && d.kdf && d.check);
+  if (!valid.length) return null;
+  valid.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const header = { kdf: valid[0].kdf, check: valid[0].check, createdAt: valid[0].createdAt };
+  const records = new Map(); let foreign = 0;
+  for (const d of valid) {
+    if (d.kdf.salt !== header.kdf.salt) { foreign += (d.entries || []).length; continue; } // mit anderem Master-Passwort angelegt
+    for (const r of d.entries || []) {
+      const cur = records.get(r.id);
+      if (!cur || (r.updatedAt || 0) > (cur.updatedAt || 0)) records.set(r.id, r);
+    }
+  }
+  return { header, records, foreign };
+}
+
+async function vaultRefresh() {
+  const r = await vaultReadAll();
+  if (!r) { vault.status = 'empty'; vault.header = null; vault.records = new Map(); return; }
+  vault.header = r.header; vault.foreign = r.foreign;
+  if (vault.status !== 'open') { vault.status = 'locked'; vault.records = r.records; return; }
+  // Offen: neue/geänderte Einträge der anderen übernehmen und entschlüsseln
+  for (const [id, rec] of r.records) {
+    const cur = vault.records.get(id);
+    if (!cur || (rec.updatedAt || 0) > (cur.updatedAt || 0)) vault.records.set(id, rec);
+  }
+  await vaultDecryptAll();
+}
+
+async function vaultDecryptAll() {
+  const items = [];
+  for (const rec of vault.records.values()) {
+    if (rec.deleted || !rec.box) continue;
+    try { items.push({ id: rec.id, updatedAt: rec.updatedAt, updatedBy: rec.updatedBy, ...JSON.parse(await open_(vault.key, rec.box)) }); }
+    catch { /* Eintrag mit anderem Schlüssel – überspringen */ }
+  }
+  items.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'de'));
+  vault.items = items;
+}
+
+async function vaultWrite() {
+  const obj = { kind: 'nal-tresor', v: 1, createdAt: vault.header.createdAt, kdf: vault.header.kdf, check: vault.header.check,
+    entries: [...vault.records.values()] };
+  await api.vaultSave(obj);
+}
+
+async function vaultCreate(pw) {
+  const salt = b64(rnd(16));
+  const key = await deriveKey(pw, salt, VAULT_ITER);
+  vault.header = { kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: VAULT_ITER, salt }, check: await seal(key, VAULT_CHECK), createdAt: now() };
+  vault.key = key; vault.records = new Map(); vault.items = []; vault.status = 'open'; vault.lastActivity = now();
+  await vaultWrite();
+}
+
+async function vaultUnlock(pw) {
+  await vaultRefresh();
+  if (!vault.header) throw new Error('Kein Tresor gefunden');
+  const key = await deriveKey(pw, vault.header.kdf.salt, vault.header.kdf.iterations);
+  let ok = false;
+  try { ok = (await open_(key, vault.header.check)) === VAULT_CHECK; } catch { ok = false; }
+  if (!ok) throw new Error('Falsches Master-Passwort');
+  vault.key = key; vault.status = 'open'; vault.lastActivity = now();
+  await vaultDecryptAll();
+}
+
+function vaultLock() {
+  vault.key = null; vault.items = []; vault.show.clear(); vault.search = '';
+  if (vault.status === 'open') vault.status = 'locked';
+}
+
+async function vaultPut(id, fields) {
+  const rec = { id: id || 'v-' + uid(), box: await seal(vault.key, JSON.stringify(fields)), updatedAt: now(), updatedBy: state.me };
+  vault.records.set(rec.id, rec);
+  await vaultDecryptAll(); await vaultWrite();
+}
+async function vaultDelete(id) {
+  vault.records.set(id, { id, deleted: true, updatedAt: now(), updatedBy: state.me });
+  await vaultDecryptAll(); await vaultWrite();
+}
+
+// Passwort-Generator (echter Zufall, gleichverteilt)
+function genPassword(len = 20) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%&*?-_+=';
+  const out = []; const lim = 256 - (256 % chars.length);
+  while (out.length < len) for (const b of rnd(len * 2)) { if (b < lim && out.length < len) out.push(chars[b % chars.length]); }
+  return out.join('');
+}
+function pwStrength(pw) {
+  let pool = 0; if (/[a-z]/.test(pw)) pool += 26; if (/[A-Z]/.test(pw)) pool += 26; if (/\d/.test(pw)) pool += 10; if (/[^a-zA-Z0-9]/.test(pw)) pool += 30;
+  const bits = pw.length * Math.log2(pool || 1);
+  return bits < 40 ? ['schwach', 'bad', 25] : bits < 60 ? ['okay', 'warn', 55] : bits < 80 ? ['gut', 'ok', 80] : ['sehr stark', 'ok', 100];
+}
+
+// In die Zwischenablage – nach 30 Sekunden automatisch wieder leeren
+let clipTimer = null;
+async function copySecret(text, what) {
+  try { await navigator.clipboard.writeText(text); } catch { return toast('Kopieren nicht möglich', 'alert'); }
+  toast(`${what} kopiert – wird in 30 s aus der Zwischenablage gelöscht`, 'check');
+  clearTimeout(clipTimer);
+  clipTimer = setTimeout(async () => { try { if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText(''); } catch { try { await navigator.clipboard.writeText(''); } catch {} } }, 30000);
+}
+
+// Automatisch sperren nach 5 Minuten ohne Aktivität
+['mousemove', 'keydown', 'mousedown', 'wheel'].forEach((ev) => document.addEventListener(ev, () => { if (vault.status === 'open') vault.lastActivity = now(); }, { passive: true }));
+setInterval(() => {
+  if (vault.status === 'open' && now() - vault.lastActivity > AUTO_LOCK_MS) {
+    vaultLock(); $('#modalRoot').innerHTML = '';
+    if (state.view === 'vault') render();
+    toast('Tresor wurde automatisch gesperrt', 'lock');
+  }
+}, 10000);
+api.onVaultChanged?.(async () => { if (vault.status === 'unknown') return; await vaultRefresh(); if (state.view === 'vault') safeRender(); });
+
+const hostOf = (u) => { try { return new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u).host; } catch { return u || ''; } };
+
+function viewVault() {
+  const head = `<div class="ps-head"><div>
+      <div class="hello"><button class="btn ghost" id="vaultBack" style="padding:6px 10px 6px 6px">${ic('back')} Hauptmenü</button></div>
+      <h1>Passwort-<em>Tresor</em></h1></div>
+      ${vault.status === 'open' ? `<div class="row-btns"><button class="btn" id="vaultLockBtn">${ic('lock')} Sperren</button><button class="btn primary" id="vaultNew">${ic('plus')} Neuer Eintrag</button></div>` : ''}
+    </div>`;
+  if (!api.vaultLoad) return `<div class="projects-screen">${head}<div class="glass vault-gate"><div class="vg-ic">${ic('lock')}</div><h2>Update nötig</h2>
+    <p class="hint">Für den Tresor braucht NAL einmal eine Neuinstallation. Bitte <b>Installieren.cmd</b> aus dem Ordner <b>NL Portal\\Setup</b> ausführen.</p></div></div>`;
+  if (vault.status === 'unknown') return `<div class="projects-screen">${head}<div class="glass vault-gate"><p class="hint">Tresor wird geladen …</p></div></div>`;
+  if (vault.status === 'empty') return `<div class="projects-screen">${head}
+    <form class="glass vault-gate" id="vaultForm" autocomplete="off">
+      <div class="vg-ic">${ic('lock')}</div>
+      <h2>Tresor einrichten</h2>
+      <p class="hint">Lege ein <b>Master-Passwort</b> fest. Damit öffnet ihr den Tresor – alle im Team nutzen dasselbe. Die Passwörter werden mit AES-256 verschlüsselt im OneDrive-Ordner gespeichert.</p>
+      <div class="field"><label>Master-Passwort</label><input class="input" type="password" id="vp1" autocomplete="new-password" placeholder="Mindestens 12 Zeichen"></div>
+      <div class="strength" id="vStrength"><i></i><span></span></div>
+      <div class="field"><label>Wiederholen</label><input class="input" type="password" id="vp2" autocomplete="new-password"></div>
+      <p class="warn-box">${ic('alert')}<span>Das Master-Passwort kann <b>nicht wiederhergestellt</b> werden. Vergesst ihr es, sind die gespeicherten Passwörter verloren. Schreibt es euch sicher auf.</span></p>
+      <button class="btn primary" type="submit" id="vaultGo">${ic('lock')} Tresor anlegen</button>
+      <p class="hint" id="vErr"></p>
+    </form></div>`;
+  if (vault.status === 'locked') return `<div class="projects-screen">${head}
+    <form class="glass vault-gate" id="vaultForm" autocomplete="off">
+      <div class="vg-ic">${ic('lock')}</div>
+      <h2>Tresor gesperrt</h2>
+      <p class="hint">${vault.records.size ? `${[...vault.records.values()].filter((r) => !r.deleted).length} verschlüsselte Einträge.` : ''} Gib das Master-Passwort ein.</p>
+      <div class="field"><input class="input" type="password" id="vp1" autocomplete="current-password" placeholder="Master-Passwort"></div>
+      <button class="btn primary" type="submit" id="vaultGo">${ic('key')} Entsperren</button>
+      <p class="hint" id="vErr"></p>
+    </form></div>`;
+  // offen
+  const q = vault.search.trim().toLowerCase();
+  const list = vault.items.filter((it) => !q || [it.title, it.user, it.url, it.notes, it.cat].join(' ').toLowerCase().includes(q));
+  return `<div class="projects-screen">${head}
+    <div class="vault-bar"><div class="search">${ic('search')}<input class="input" id="vSearch" placeholder="Tresor durchsuchen …" value="${esc(vault.search)}"></div>
+      <span class="hint">${vault.items.length} ${vault.items.length === 1 ? 'Eintrag' : 'Einträge'} · sperrt sich nach 5 Min. Inaktivität automatisch</span></div>
+    ${vault.foreign ? `<p class="warn-box">${ic('alert')}<span>${vault.foreign} Einträge wurden mit einem anderen Master-Passwort angelegt und können hier nicht angezeigt werden.</span></p>` : ''}
+    <div class="vault-list">${list.length ? list.map((it) => `
+      <div class="glass vrow" data-vedit="${it.id}">
+        <div class="v-av">${esc((it.title || '?').trim().slice(0, 1).toUpperCase())}</div>
+        <div class="v-main"><b>${esc(it.title || 'Ohne Titel')}</b><span>${esc(it.user || '')}${it.url ? ` · ${esc(hostOf(it.url))}` : ''}</span></div>
+        <code class="v-pw">${vault.show.has(it.id) ? esc(it.pass || '') : '••••••••••••'}</code>
+        <div class="v-act">
+          <button class="icon-btn" data-vshow="${it.id}" title="${vault.show.has(it.id) ? 'Verbergen' : 'Anzeigen'}">${ic(vault.show.has(it.id) ? 'eyeoff' : 'eye')}</button>
+          <button class="icon-btn" data-vcopyu="${it.id}" title="Benutzername kopieren">${ic('user')}</button>
+          <button class="icon-btn" data-vcopyp="${it.id}" title="Passwort kopieren">${ic('copy')}</button>
+        </div>
+      </div>`).join('') : `<div class="glass vault-gate"><div class="vg-ic">${ic('key')}</div><p class="hint">${q ? 'Nichts gefunden.' : 'Noch keine Passwörter. Lege mit „Neuer Eintrag“ das erste an.'}</p></div>`}</div>
+  </div>`;
+}
+
+function bindVault() {
+  $('#vaultBack').onclick = () => { state.view = 'projects'; render(); };
+  if (vault.status === 'unknown' && api.vaultLoad) { vaultRefresh().then(() => { if (state.view === 'vault') render(); }); return; }
+  const form = $('#vaultForm');
+  if (form) {
+    const p1 = $('#vp1'), err = $('#vErr'); setTimeout(() => p1.focus(), 60);
+    if (vault.status === 'empty') p1.oninput = () => { const [l, c, w] = pwStrength(p1.value); const st = $('#vStrength'); st.className = 'strength ' + c; $('i', st).style.width = (p1.value ? w : 0) + '%'; $('span', st).textContent = p1.value ? l : ''; };
+    form.onsubmit = async (e) => {
+      e.preventDefault(); if (vault.busy) return;
+      const pw = p1.value; err.textContent = '';
+      if (vault.status === 'empty') {
+        if (pw.length < 12) return (err.textContent = 'Bitte mindestens 12 Zeichen.');
+        if (pw !== $('#vp2').value) return (err.textContent = 'Die beiden Passwörter stimmen nicht überein.');
+      }
+      vault.busy = true; $('#vaultGo').textContent = 'Einen Moment …';
+      try { vault.status === 'empty' ? await vaultCreate(pw) : await vaultUnlock(pw); render(); toast(vault.items.length ? 'Tresor entsperrt' : 'Tresor bereit', 'lock'); }
+      catch (ex) { err.textContent = ex.message || 'Fehler'; $('#vaultGo').innerHTML = vault.status === 'empty' ? `${ic('lock')} Tresor anlegen` : `${ic('key')} Entsperren`; p1.select(); }
+      finally { vault.busy = false; }
+    };
+    return;
+  }
+  if (vault.status !== 'open') return;
+  $('#vaultLockBtn').onclick = () => { vaultLock(); render(); toast('Tresor gesperrt', 'lock'); };
+  $('#vaultNew').onclick = () => openVaultModal();
+  const vs = $('#vSearch'); vs.oninput = (e) => { vault.search = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#vSearch'); n.focus(); n.setSelectionRange(pos, pos); };
+  const item = (id) => vault.items.find((x) => x.id === id);
+  $$('[data-vshow]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.vshow; vault.show.has(id) ? vault.show.delete(id) : vault.show.add(id); render(); });
+  $$('[data-vcopyu]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const it = item(b.dataset.vcopyu); if (it?.user) copySecret(it.user, 'Benutzername'); });
+  $$('[data-vcopyp]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const it = item(b.dataset.vcopyp); if (it?.pass) copySecret(it.pass, 'Passwort'); });
+  $$('[data-vedit]').forEach((el) => el.onclick = () => openVaultModal(item(el.dataset.vedit)));
+}
+
+function openVaultModal(it = null) {
+  const isNew = !it; const v = it ? { ...it } : { title: '', user: '', pass: genPassword(), url: '', notes: '', cat: '' };
+  const initial = JSON.stringify([v.title, v.user, v.pass, v.url, v.notes, v.cat]);
+  modal(`<h2>${isNew ? 'Neuer Eintrag' : 'Eintrag bearbeiten'}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <form class="form" id="vForm" autocomplete="off">
+      <div class="field"><label>Titel</label><input class="input" id="vTitle" placeholder="z. B. Steam-Account, Unity, Domain" value="${esc(v.title)}"></div>
+      <div class="two">
+        <div class="field"><label>Benutzername / E-Mail</label><input class="input" id="vUser" value="${esc(v.user)}" autocomplete="off"></div>
+        <div class="field"><label>Webseite</label><input class="input" id="vUrl" placeholder="https://…" value="${esc(v.url)}"></div>
+      </div>
+      <div class="field"><label>Passwort</label>
+        <div class="pw-row"><input class="input mono" type="password" id="vPass" value="${esc(v.pass)}" autocomplete="new-password">
+          <button type="button" class="icon-btn" id="vEye" title="Anzeigen">${ic('eye')}</button>
+          <button type="button" class="icon-btn" id="vGen" title="Neues sicheres Passwort erzeugen">${ic('dice')}</button>
+          <button type="button" class="icon-btn" id="vCopy" title="Kopieren">${ic('copy')}</button></div>
+        <div class="strength" id="vStr"><i></i><span></span></div>
+      </div>
+      <div class="field"><label>Notizen</label><textarea class="input" id="vNotes" style="min-height:80px" placeholder="z. B. Sicherheitsfragen, 2FA-Hinweise">${esc(v.notes)}</textarea></div>
+      ${!isNew ? `<div class="meta-line">Zuletzt geändert von ${esc(it.updatedBy || '?')} · ${ago(it.updatedAt)}</div>` : ''}
+      <div class="actions">${!isNew ? `<button type="button" class="btn danger" id="vDel">${ic('trash')} Löschen</button>` : ''}<span class="spacer"></span>
+        <button type="button" class="btn" data-cancel>Abbrechen</button>
+        <button type="submit" class="btn primary" id="vSave">${ic('check')} Speichern</button></div>
+    </form>`, (root, close) => {
+    const pass = $('#vPass', root);
+    const upd = () => { const [l, c, w] = pwStrength(pass.value); const st = $('#vStr', root); st.className = 'strength ' + c; $('i', st).style.width = (pass.value ? w : 0) + '%'; $('span', st).textContent = pass.value ? l : ''; };
+    upd(); pass.oninput = upd;
+    $('#vEye', root).onclick = () => { pass.type = pass.type === 'password' ? 'text' : 'password'; $('#vEye', root).innerHTML = ic(pass.type === 'password' ? 'eye' : 'eyeoff'); };
+    $('#vGen', root).onclick = () => { pass.value = genPassword(); pass.type = 'text'; upd(); };
+    $('#vCopy', root).onclick = () => pass.value && copySecret(pass.value, 'Passwort');
+    setTimeout(() => $('#vTitle', root).focus(), 50);
+    const cur = () => [$('#vTitle', root).value, $('#vUser', root).value, pass.value, $('#vUrl', root).value, $('#vNotes', root).value, v.cat];
+    root.__dirty = () => JSON.stringify(cur()) !== initial;
+    $('#vForm', root).onsubmit = async (e) => {
+      e.preventDefault();
+      const [title, user, pw, url, notes] = cur();
+      if (!title.trim()) { $('#vTitle', root).focus(); $('#vTitle', root).style.borderColor = 'var(--bad)'; return; }
+      $('#vSave', root).textContent = 'Speichert …';
+      try { await vaultPut(it?.id, { title: title.trim(), user: user.trim(), pass: pw, url: url.trim(), notes, cat: v.cat }); close(); render(); toast('Im Tresor gespeichert', 'lock'); }
+      catch (ex) { toast('Speichern fehlgeschlagen: ' + (ex.message || ex), 'alert'); $('#vSave', root).innerHTML = `${ic('check')} Speichern`; }
+    };
+    if (!isNew) $('#vDel', root).onclick = () => { close(); confirmModal(`„${esc(it.title)}“ löschen?`, 'Der Eintrag wird für alle im Team aus dem Tresor entfernt.', async () => { await vaultDelete(it.id); render(); toast('Eintrag gelöscht', 'trash'); }); };
+  }, { isDirty: () => !!$('#modalRoot').__dirty?.(), onClose: () => { $('#modalRoot').__dirty = null; } });
+}
+
+// ---------- Modals ----------
+function modal(html, onMount, opts = {}) {
+  const root = $('#modalRoot');
+  root.innerHTML = `<div class="modal-bg"><div class="glass modal">${html}</div></div>`;
+  const bg = $('.modal-bg', root);
+  const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', esc_); opts.onClose?.(); };
+  // Versehentliches Schließen (Esc, Klick daneben, X) fragt nach, wenn etwas eingetippt wurde
+  const tryClose = () => {
+    if (!opts.isDirty?.()) return close();
+    if ($('.discard-bar', root)) return;
+    const bar = document.createElement('div'); bar.className = 'discard-bar';
+    bar.innerHTML = `<span>${ic('alert')} Du hast ungespeicherte Änderungen.</span><button class="btn" data-keep>Weiter bearbeiten</button><button class="btn danger" data-discard>Verwerfen</button>`;
+    $('.modal', root).appendChild(bar);
+    $('[data-keep]', bar).onclick = () => bar.remove();
+    $('[data-discard]', bar).onclick = () => { opts.onDiscard?.(); close(); };
+  };
+  const esc_ = (e) => { if (e.key === 'Escape') tryClose(); };
+  document.addEventListener('keydown', esc_);
+  let downOnBg = false;
+  bg.onmousedown = (e) => { downOnBg = e.target === bg; };
+  bg.onmouseup = (e) => { if (downOnBg && e.target === bg) tryClose(); downOnBg = false; };
+  $$('[data-close]', root).forEach((b) => b.onclick = tryClose);
+  $$('[data-cancel]', root).forEach((b) => b.onclick = () => { opts.onDiscard?.(); close(); });
+  onMount && onMount(root, close);
+}
+
+// ---------- Entwürfe: Aufgaben-Texte werden beim Tippen lokal gesichert ----------
+const draftKey = (taskId) => `nal-draft:${taskId || 'new:' + state.projectId}`;
+const readDraft = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const writeDraft = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const dropDraft = (k) => { try { localStorage.removeItem(k); } catch {} };
+
+function openTaskModal(task = null, preset = {}) {
+  const isNew = !task;
+  const t = task ? { ...task } : { title: '', description: '', assignee: preset.assignee || PEOPLE_FN().find((p) => p !== state.me) || state.me, status: preset.status || 'todo',
+    priority: 'mid', due: preset.due || '', category: '' };
+  if (task && isNewForMe(task)) { markSeen(task); persist(); }
+  const dKey = draftKey(task?.id);
+  const draft = readDraft(dKey);
+  const restored = !!(draft && (isNew || draft.ts > (task.updatedAt || 0)) && (draft.title || draft.description));
+  if (restored) Object.assign(t, draft.vals || {}, { title: draft.title, description: draft.description });
+  const initial = JSON.stringify([t.title, t.description, t.assignee, t.priority, t.status, t.due, t.category]);
+  const segBtns = (name, opts, val) => opts.map(([k, l]) => `<button type="button" class="${val === k ? 'on' : ''}" data-${name}="${esc(k)}">${l}</button>`).join('');
+  modal(`
+    <h2>${isNew ? 'Neue Aufgabe' : 'Aufgabe bearbeiten'}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="form">
+      <div class="field"><label>Titel</label><input class="input" id="tTitle" placeholder="Was ist zu tun?" value="${esc(t.title)}"></div>
+      <div class="field"><label>Worum geht es?</label><textarea class="input" id="tDesc" placeholder="Details, Links, Hinweise …">${esc(t.description)}</textarea></div>
+      <div class="field"><label>Zuweisen an</label><div class="seg" id="segA" style="flex-wrap:wrap">${segBtns('a', [...PEOPLE_FN().concat(t.assignee && t.assignee !== ALL && !member(t.assignee) ? [t.assignee] : []).map((p) => [p, av(p) + ' ' + esc(p)]), [ALL, av(ALL) + ' Alle']], t.assignee)}</div></div>
+      <div class="two">
+        <div class="field"><label>Zu erledigen bis</label><input type="date" class="input" id="tDue" value="${esc(t.due)}"></div>
+        <div class="field"><label>Bereich</label><select class="input" id="tCat"><option value="">– keiner –</option>${CATS.map((c) => `<option ${t.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      </div>
+      <div class="two">
+        <div class="field"><label>Priorität</label><div class="seg" id="segP">${segBtns('p', [['low', 'Niedrig'], ['mid', 'Mittel'], ['high', 'Hoch']], t.priority)}</div></div>
+        <div class="field"><label>Status</label><div class="seg" id="segS">${segBtns('s', Object.entries(STATUS), t.status)}</div></div>
+      </div>
+      ${!isNew ? `<div class="meta-line">Erstellt von ${t.createdBy} · ${ago(t.createdAt)} · zuletzt geändert ${ago(t.updatedAt)}</div>` : ''}
+      <div class="actions">
+        ${!isNew ? `<button class="btn danger" id="tDel">${ic('trash')} Löschen</button>` : ''}<span class="spacer"></span>
+        <button class="btn" data-cancel>Abbrechen</button>
+        <button class="btn primary" id="tSave">${ic('check')} ${isNew ? 'Aufgabe anlegen' : 'Speichern'}</button>
+      </div>
+    </div>`, (root, close) => {
+    const pick = (sel, attr, key) => $$(`${sel} button`, root).forEach((b) => b.onclick = () => { t[key] = b.dataset[attr]; $$(`${sel} button`, root).forEach((x) => x.classList.toggle('on', x === b)); });
+    pick('#segA', 'a', 'assignee'); pick('#segP', 'p', 'priority'); pick('#segS', 's', 'status');
+    const title = $('#tTitle', root); setTimeout(() => title.focus(), 50);
+    if (restored) toast('Nicht gespeicherter Entwurf wiederhergestellt', 'bolt');
+    const current = () => ({ title: title.value, description: $('#tDesc', root).value,
+      vals: { assignee: t.assignee, priority: t.priority, status: t.status, due: $('#tDue', root).value, category: $('#tCat', root).value } });
+    let draftTimer = null;
+    const saveDraft = () => { clearTimeout(draftTimer); draftTimer = setTimeout(() => { if (title.isConnected) writeDraft(dKey, { ...current(), ts: now() }); }, 250); };
+    const box = $('.modal', root); box.addEventListener('input', saveDraft); box.addEventListener('click', saveDraft);
+    root.__dirty = () => { const c = current(); return JSON.stringify([c.title, c.description, c.vals.assignee, c.vals.priority, c.vals.status, c.vals.due, c.vals.category]) !== initial || restored; };
+    const save = () => {
+      const tt = title.value.trim(); if (!tt) { title.focus(); title.style.borderColor = 'var(--bad)'; return; }
+      const vals = { title: tt, description: $('#tDesc', root).value.trim(), assignee: t.assignee, priority: t.priority, status: t.status, due: $('#tDue', root).value, category: $('#tCat', root).value };
+      if (isNew) {
+        const n = { id: uid(), projectId: state.projectId, createdBy: state.me, createdAt: now(), seenBy: { [state.me]: now() }, ...vals, doneAt: vals.status === 'done' ? now() : null };
+        touch(n); state.data.tasks.push(n);
+        toast(vals.assignee === state.me ? 'Aufgabe angelegt' : `Aufgabe an ${vals.assignee} vergeben`);
+      } else {
+        // Immer auf den AKTUELLEN Datenstand schreiben (der Sync kann ihn inzwischen ersetzt haben)
+        let cur = state.data.tasks.find((x) => x.id === task.id);
+        if (!cur) { cur = { ...task }; state.data.tasks.push(cur); }   // wurde woanders gelöscht -> wiederherstellen
+        const wasDone = cur.status === 'done'; Object.assign(cur, vals);
+        if (!wasDone && cur.status === 'done') cur.doneAt = now(); if (cur.status !== 'done') cur.doneAt = null;
+        touch(cur); toast('Gespeichert');
+      }
+      clearTimeout(draftTimer); dropDraft(dKey);
+      close(); persist(); render();
+    };
+    $('#tSave', root).onclick = save;
+    box.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.target.tagName === 'INPUT')) save(); };
+    if (!isNew) $('#tDel', root).onclick = () => { close(); confirmModal('Aufgabe löschen?', `„${esc(task.title)}“ wird für euch beide entfernt.`, () => {
+      state.data.deleted[task.id] = now(); state.data.tasks = state.data.tasks.filter((x) => x.id !== task.id); dropDraft(dKey); persist(); render(); toast('Aufgabe gelöscht', 'trash');
+    }); };
+  }, { isDirty: () => !!$('#modalRoot').__dirty?.(), onDiscard: () => dropDraft(draftKey(task?.id)), onClose: () => { $('#modalRoot').__dirty = null; } });
+}
+
+function openProjectModal() {
+  let color = COLORS[(state.data.projects.length + 1) % COLORS.length];
+  modal(`<h2>Neues Projekt<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="form">
+      <div class="field"><label>Projektname</label><input class="input" id="npName" placeholder="z. B. Nächstes Spiel"></div>
+      <div class="field"><label>Beschreibung</label><textarea class="input" id="npDesc" style="min-height:80px" placeholder="Worum geht's?"></textarea></div>
+      <div class="field"><label>Farbe</label><div class="swatches">${COLORS.map((c) => `<span class="swatch ${c === color ? 'on' : ''}" data-color="${c}" style="background:${c};color:${c}"></span>`).join('')}</div></div>
+      <p class="hint">Ein eigenes Logo kannst du danach unter „Einstellungen“ hochladen.</p>
+      <div class="actions"><span class="spacer"></span><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="npSave">${ic('plus')} Projekt anlegen</button></div>
+    </div>`, (root, close) => {
+    $$('[data-color]', root).forEach((s) => s.onclick = () => { color = s.dataset.color; $$('[data-color]', root).forEach((x) => x.classList.toggle('on', x === s)); });
+    const n = $('#npName', root); setTimeout(() => n.focus(), 50);
+    $('#npSave', root).onclick = () => {
+      const name = n.value.trim(); if (!name) { n.focus(); n.style.borderColor = 'var(--bad)'; return; }
+      const p = { id: uid(), name, description: $('#npDesc', root).value.trim(), color, logo: '', createdBy: state.me, createdAt: now() }; touch(p);
+      state.data.projects.push(p); close(); persist(); state.projectId = p.id; state.view = 'workspace'; state.tab = 'overview'; render();
+    };
+  });
+}
+
+function confirmModal(title, text, onYes) {
+  modal(`<h2>${title}</h2><p class="hint" style="margin-top:12px;font-size:14px">${text}</p>
+    <div class="actions" style="margin-top:22px"><span class="spacer"></span><button class="btn" data-close>Abbrechen</button><button class="btn danger" id="yes">${ic('trash')} Löschen</button></div>`,
+  (root, close) => { $('#yes', root).onclick = () => { close(); onYes(); }; });
+}
+
+function toast(msg, icon = 'check') {
+  const el = document.createElement('div'); el.className = 'glass toast'; el.innerHTML = `${ic(icon)}<span>${esc(msg)}</span>`;
+  $('#toasts').appendChild(el); setTimeout(() => { el.style.transition = '.3s'; el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; setTimeout(() => el.remove(), 300); }, 3200);
+}
+
+// ---------- Updates ----------
+function updateBanner(html, btn) {
+  let el = $('#updBanner');
+  if (!el) { el = document.createElement('div'); el.id = 'updBanner'; el.className = 'glass upd-banner'; document.body.appendChild(el); }
+  el.innerHTML = `${ic('bolt')}<span>${html}</span>${btn ? `<button class="btn primary" id="updGo">${btn}</button>` : ''}<button class="icon-btn" id="updX">${ic('x')}</button>`;
+  $('#updX').onclick = () => el.remove();
+  if (btn) $('#updGo').onclick = async () => { $('#updGo').textContent = 'Lädt…'; await new Promise((r) => setTimeout(r, 300)); api.reload?.(); };
+}
+api.onUpdate?.((u) => {
+  if (u.needsInstaller) updateBanner(`Version ${esc(u.version)} ist da – bitte einmal <b>Installieren.cmd</b> aus dem geteilten Ordner ausführen.`);
+  else updateBanner(`Neue Version <b>${esc(u.version)}</b> ist verfügbar${u.notes ? ' – ' + esc(u.notes) : ''}.`, 'Jetzt aktualisieren');
+});
+
+// ---------- Hintergrund-Blasen ----------
+function bubbles() {
+  const box = $('#bubbles');
+  for (let i = 0; i < 22; i++) {
+    const b = document.createElement('span'); const s = 6 + Math.random() * 22;
+    Object.assign(b.style, { width: s + 'px', height: s + 'px', left: Math.random() * 100 + '%', animationDuration: 14 + Math.random() * 22 + 's', animationDelay: -Math.random() * 30 + 's' });
+    b.style.setProperty('--dx', (Math.random() * 80 - 40) + 'px'); box.appendChild(b);
+  }
+}
+
+// ---------- Start ----------
+async function init() {
+  $('#tbMin').onclick = () => api.minimize(); $('#tbMax').onclick = () => api.maximize(); $('#tbClose').onclick = () => api.close();
+  if (!api.isDesktop && !api.inDesktopApp) { $('.tb-controls').style.display = 'none'; document.body.classList.add('is-web'); }
+  bubbles();
+  await api.ready?.();           // Web: erst nach dem Login weiter
+  state.settings = await api.getSettings();
+  state.me = state.settings.me || null;
+  let d = await api.load();
+  if (!d || !d.projects || (!api.isWeb && !d.projects.length)) { d = seed(); d = (await api.save(d)) || d; }
+  state.data = migrate(d);
+  if (api.isWeb && api.user?.email) {   // Wer bin ich? -> über die Login-E-Mail
+    const m = team().find((x) => (x.email || '').toLowerCase() === api.user.email.toLowerCase());
+    if (m && state.me !== m.name) { state.me = m.name; await api.setSettings({ me: m.name }); }
+  }
+  if (d.__migrated) { delete d.__migrated; state.data = (await api.save(state.data)) || state.data; }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'n' && (e.ctrlKey || e.metaKey) && state.view === 'workspace') { e.preventDefault(); openTaskModal(); }
+  });
+  setInterval(() => safeRender(), 60000);
+  render();
+  const info = await api.appInfo?.();
+  state.info = info || null;
+  if (info?.published) toast(`Version ${info.ui} wurde für alle im Team bereitgestellt`, 'bolt');
+  if (info?.pending) toast(`Update ${info.pending} wird noch synchronisiert …`, 'clock');
+  if (info?.needsInstaller) updateBanner(`Version ${esc(info.needsInstaller)} ist da – bitte einmal <b>Installieren.cmd</b> aus dem geteilten Ordner ausführen.`);
+  if (state.tab === 'settings') render();
+}
+init();

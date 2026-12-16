@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; manifest-src 'self'" />
+  <meta name="theme-color" content="#08080a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="NAL" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="logo-nal.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <title>NAL – Glitchworks Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="web.css" />
+</head>
+<body>
+  <!-- Animierter Unterwasser-Hintergrund -->
+  <div class="bg">
+    <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
+    <div class="rays"></div>
+    <div class="bubbles" id="bubbles"></div>
+    <div class="grain"></div>
+  </div>
+
+  <!-- Eigene Titelleiste -->
+  <header class="titlebar">
+    <div class="tb-left"><img src="logo-nal.svg" alt="" /><img class="tb-word" src="logo-nal-wordmark.svg" alt="NAL" /><span class="tb-crumb" id="tbCrumb"></span></div>
+    <div class="tb-sync" id="syncPill" title="Speicherort"><span class="dot"></span><span id="syncText">Lokal</span></div>
+    <div class="tb-controls">
+      <button id="tbMin" aria-label="Minimieren"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+      <button id="tbMax" aria-label="Maximieren"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1"/></svg></button>
+      <button id="tbClose" class="close" aria-label="Schließen"><svg viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6"/></svg></button>
+    </div>
+  </header>
+
+  <main id="app"></main>
+  <div id="modalRoot"></div>
+  <div id="toasts"></div>
+
+  <script src="config.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

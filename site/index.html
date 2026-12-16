@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Glitchworks Studio</title>
+  <meta name="description" content="Glitchworks Studio – Indie-Games aus Niedersachsen." />
+  <meta name="theme-color" content="#0b0b10" />
+  <link rel="icon" href="logo-glitchworks-icon.svg" type="image/svg+xml" />
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%}
+    body{background:#0b0b10;color:#e9e9f2;font-family:"Segoe UI Variable Display","SF Pro Display",Inter,"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:32px;overflow:hidden}
+    body::before{content:"";position:fixed;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 4px);pointer-events:none}
+    .glow{position:fixed;width:620px;height:620px;border-radius:50%;filter:blur(90px);opacity:.16;pointer-events:none}
+    .g1{background:#00E5FF;left:-180px;top:-160px}.g2{background:#FF2E88;right:-200px;bottom:-200px}
+    img{width:min(720px,92vw);height:auto;animation:in 1s cubic-bezier(.2,.9,.3,1) both}
+    p{color:rgba(233,233,242,.55);letter-spacing:3px;text-transform:uppercase;font-size:13px;text-align:center;animation:in 1s .2s both}
+    a.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:14px;color:#0b0b10;background:#f4f4f8;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 10px 30px -10px rgba(0,229,255,.5);animation:in 1s .35s both;transition:.2s}
+    a.btn:hover{transform:translateY(-2px);box-shadow:0 14px 34px -10px rgba(255,46,136,.6)}
+    footer{position:fixed;bottom:18px;font-size:12px;color:rgba(233,233,242,.35)}
+    @keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  </style>
+</head>
+<body>
+  <div class="glow g1"></div><div class="glow g2"></div>
+  <img src="logo-glitchworks.svg" alt="Glitchworks Studio" />
+  <p>Indie-Games · Gerade in Arbeit: Expedition Cleaning &amp; Deep Cleaners</p>
+  <a class="btn" href="/dashboard/">Team-Login →</a>
+  <footer>© 2026 Glitchworks Studio GbR</footer>
+</body>
+</html>

@@ -6,7 +6,7 @@
 
 // Einladungslink zum Discord-Server, z. B. 'https://discord.gg/abc123'.
 // Solange er leer ist, zeigen die Knöpfe „Discord-Link folgt“.
-const DISCORD_URL = '';
+const DISCORD_URL = 'https://discord.gg/r96KHCWRy';
 
 // Fahrplan: status = 'done' (erledigt), 'now' (gerade dran), 'next' (als Nächstes)
 // project = 'studio', 'exp' (Expedition Cleaning) oder 'deep' (Deep Cleaners)

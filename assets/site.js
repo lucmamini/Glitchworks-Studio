@@ -197,6 +197,7 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
   const route = document.getElementById('routeLit');
   const climber = document.getElementById('climber');
   const flag = document.getElementById('flag');
+  const [pole, cloth_] = flag.children;
   const alt = document.getElementById('alt'), label = document.getElementById('altLabel');
   const len = route.getTotalLength();
   route.style.strokeDasharray = `${len}`;
@@ -206,11 +207,20 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
   const isOn = whenVisible(scene, () => run());
   const flakes = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(0.6, 2.4), v: rnd(0.0006, 0.0018), w: rnd(0, 6.28) }));
 
-  function draw(p) {
+  // Der Aufstieg ist bei 80 % des Scrollwegs fertig; danach wird die Fahne gehisst
+  // und der Gipfel bleibt noch eine Weile stehen.
+  const CLIMB = 0.8;
+  function draw(raw) {
+    const p = clamp(raw / CLIMB);
     route.style.strokeDashoffset = `${len * (1 - p)}`;
     const pt = route.getPointAtLength(len * p);
     climber.setAttribute('transform', `translate(${pt.x} ${pt.y})`);
-    flag.style.opacity = p > 0.97 ? 1 : 0;
+    // Fahne: erst wächst der Mast aus dem Gipfel, dann weht das Tuch aus
+    const t = clamp((raw - CLIMB) / 0.12), ease = (v) => 1 - (1 - clamp(v)) ** 3;
+    const mast = ease(t * 2), cloth = ease(t * 2 - 1);
+    flag.style.opacity = t > 0 ? '1' : '0';
+    pole.setAttribute('transform', `translate(0 ${94 * (1 - mast)}) scale(1 ${Math.max(0.001, mast)})`);
+    cloth_.setAttribute('transform', `translate(${562 * (1 - cloth)} 0) scale(${Math.max(0.001, cloth)} 1)`);
     alt.textContent = `${fmt(lerp(5364, 8849, p))} m`;
     label.textContent = camps.filter(([v]) => p >= v).pop()[1];
   }

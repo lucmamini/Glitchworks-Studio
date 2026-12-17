@@ -8,26 +8,12 @@
 // Solange er leer ist, zeigen die Knöpfe „Discord-Link folgt“.
 const DISCORD_URL = 'https://discord.gg/q9eJrrDfUk';
 
-// Fahrplan: status = 'done' (erledigt), 'now' (gerade dran), 'next' (als Nächstes)
-// project = 'studio', 'exp' (Expedition Cleaning) oder 'deep' (Deep Cleaners)
-const ROADMAP = [
-  { status: 'done', project: 'studio', title: 'Glitchworks Studio gegründet', text: 'Seit Dezember 2026 sind wir offiziell eine GbR.' },
-  { status: 'done', project: 'deep',   title: 'Umzug auf Unity', text: 'Deep Cleaners läuft jetzt in Unity statt in Godot.' },
-  { status: 'now',  project: 'deep',   title: 'Neues Interface', text: 'Shop, Hauptmenü und Inventar bekommen einen einheitlichen, sauberen Look.' },
-  { status: 'now',  project: 'deep',   title: 'Neuer Story-Start', text: 'Ihr beginnt auf einer Müllsammelinsel, euer Boot liegt kaputt daneben.' },
-  { status: 'now',  project: 'exp',    title: 'Neues Spielziel', text: 'Statt den Berg freizuräumen, geht es jetzt um den Weg bis zum Gipfel.' },
-  { status: 'next', project: 'studio', title: 'Discord-Community', text: 'Ein Ort für Updates, Feedback und Testrunden mit uns.' },
-  { status: 'next', project: 'deep',   title: 'Sammelobjekte', text: 'Notizen und Fotos mit echten Fakten über die Tiefsee in jeder Zone.' },
-  { status: 'next', project: 'studio', title: 'Steam-Seiten', text: 'Beide Spiele bekommen eine eigene Seite auf Steam.' },
-];
-
 /* ===================================================================== */
 
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const lerp = (a, b, t) => a + (b - a) * t;
-const PROJECT = { studio: 'Studio', exp: 'Expedition Cleaning', deep: 'Deep Cleaners' };
 
 /* ---------- Discord-Knöpfe ---------- */
 document.querySelectorAll('.js-discord').forEach((a) => {
@@ -44,20 +30,6 @@ document.querySelectorAll('.js-discord').forEach((a) => {
 const nav = document.getElementById('nav');
 const onNav = () => nav.classList.toggle('solid', scrollY > 40);
 addEventListener('scroll', onNav, { passive: true }); onNav();
-
-/* ---------- Fahrplan ---------- */
-(() => {
-  const lanes = document.getElementById('lanes');
-  const names = { done: 'Erledigt', now: 'Gerade dran', next: 'Als Nächstes' };
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  lanes.innerHTML = ['done', 'now', 'next'].map((s) => `
-    <div class="lane" data-s="${s}">
-      <h3><i aria-hidden="true"></i>${names[s]}</h3>
-      <ol>${ROADMAP.filter((r) => r.status === s).map((r) => `
-        <li><em data-p="${esc(r.project)}">${esc(PROJECT[r.project] || r.project)}</em><b>${esc(r.title)}</b><span>${esc(r.text)}</span></li>`).join('')}
-      </ol>
-    </div>`).join('');
-})();
 
 /* ---------- Pixel-Buchstaben fürs Team (im Stil des Logos) ---------- */
 (() => {

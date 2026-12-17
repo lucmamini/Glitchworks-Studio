@@ -257,6 +257,163 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
   const bubbles = Array.from({ length: 50 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(1, 4), v: rnd(0.001, 0.003) }));
   const glow = Array.from({ length: 26 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(1, 2.5), ph: rnd(0, 6.28) }));
 
+  /* Pixel-Meeresbewohner im Hintergrund: oben Fischschwärme, tiefer Makrelen
+     und Zackenbarsche, in der Mitternachtszone Krake und Anglerfisch.
+     Jede Figur ist ein Pixelraster (Blick nach rechts, '.' = leer). */
+  const SPR = {
+    gelb: { tail: 3, fog: 0.12, pal: { t: '#D99A2B', b: '#F2C14E', l: '#FBE6A2', e: '#14202A' }, rows: [
+      't...bbb..',
+      'tt.bbbbb.',
+      'tttbbbbeb',
+      'tt.lllll.',
+      't...lll..'] },
+    tuerkis: { tail: 3, fog: 0.12, pal: { t: '#2E9FB3', b: '#5FD3E0', s: '#E8FFFB', l: '#B8F1F2', e: '#0B1A24' }, rows: [
+      '.....bb....',
+      't..bbbbbb..',
+      'ttbbsbbsbb.',
+      'ttbbsbbsbeb',
+      't..llsllll.',
+      '.....ll....'] },
+    makrele: { tail: 3, fog: 0.22, pal: { d: '#2F5E78', b: '#4C86A6', s: '#1E3F55', l: '#CFE3EA', e: '#0A141C', f: '#6FA4BF' }, rows: [
+      '.........ff.......',
+      'd.....dsdsdsd.....',
+      'dd..dbbbbbbbbbbb..',
+      'dddbbsbsbsbsbbbeb.',
+      'dddbbbbbbbbbbbbbbb',
+      'dd..lllllllllllll.',
+      'd.....llllllll....',
+      '........ff........'] },
+    barsch: { tail: 5, fog: 0.34, pal: { d: '#5B3A2E', b: '#8A5A3C', s: '#C08A5A', l: '#D8B48A', e: '#0E0A08', w: '#F2E6D0', m: '#3A2219' }, rows: [
+      '..............dddd............',
+      '...........ddddddddd..........',
+      '.d.......ddddddddddddd........',
+      '.dd....ddbbbbbbbbbbbbbbd......',
+      '.ddd..dbbbsbbbbsbbbbsbbbbd....',
+      'ddddddbbbbbbbbbbbbbbbbbbbbbd..',
+      'dddddbbbsbbbbsbbbbsbbbbbbwebd.',
+      'ddddbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      'ddddbbbsbbbbsbbbbsbbbbbbbmmmmm',
+      'dddddblllllllllllllllllllllll.',
+      '.ddd..llllllllllllllllllllll..',
+      '.dd....llllllllllllllllllll...',
+      '.d.......llll....llll..lll....',
+      '..........ll......ll..........'] },
+    angler: { tail: 3, fog: 0.42, pal: { d: '#1F2A33', b: '#2E3D49', l: '#3E5160', w: '#E8F0F2', e: '#9EF7E8', g: '#3FE6D0', s: '#4E6677' }, rows: [
+      '...........sss.......',
+      '..........s...s......',
+      '..............sg.....',
+      '........dddd...gg....',
+      'd.....dbbbbbbd.......',
+      'dd..dbbbbbbbbbbd.....',
+      'ddddbbbbbbbbbbebb....',
+      'ddddbbbbbbbbbbbbbbb..',
+      'dddbbbbbbbbbbbwbwbwb.',
+      'dd..lllllllllll......',
+      'd....llllllllllwbwbw.',
+      '.......lllllllll.....'] },
+  };
+  const OCTO = {
+    fog: 0.3, pal: { o: '#B23A5E', h: '#E26A8C', d: '#7A2242', w: '#F6E9EE', k: '#120A0E' },
+    head: [
+      '.......oooooo.......',
+      '.....oooooooooo.....',
+      '....oohhoooooooo....',
+      '....ohhooooooooo....',
+      '...oooooooooooooo...',
+      '...oooooooooooooo...',
+      '...oooooooooooooo...',
+      '....oooooooooooo....',
+      '....owwooooooowwo...',
+      '....owkooooooowko...',
+      '...ddoooooooooodd...',
+      '..oooooooooooooooo..'],
+    legs: [[
+      '..oo.oo.oooo.oo.oo..',
+      '.oo..oo..oo..oo..oo.',
+      '.oh..oo..oh..oo..ho.',
+      'oo...oh..oo..ho...oo',
+      'oo..oo...oo...oo..oo',
+      '.oo.oo..oo.....oo.o.',
+      '..o..oo.o......o...o',
+      '.o....o..o....o.....'], [
+      '..oo.oo.oooo.oo.oo..',
+      '..oo.oo..oo..oo.oo..',
+      '..oh..oo.oh.oo..ho..',
+      '...oo.oh.oo.ho.oo...',
+      '...oo..o.oo.o..oo...',
+      '....oo.o.oo.o.oo....',
+      '.....o..o..o..o.....',
+      '....o...o..o...o....']],
+  };
+  const FOG = '#06273A';
+  // Raster -> kleines Canvas (1 Pixel je Zelle), leicht in Wasserfarbe getönt
+  function bake(rows, pal, fog) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(...rows.map((r) => r.length)); c.height = rows.length;
+    const g = c.getContext('2d');
+    rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') { g.fillStyle = pal[ch]; g.fillRect(x, y, 1, 1); } }));
+    g.globalCompositeOperation = 'source-atop'; g.globalAlpha = fog; g.fillStyle = FOG; g.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+  // zweites Bild: Schwanzflosse um einen Pixel versetzt (Flossenschlag)
+  const wag = (rows, n) => rows.map((r, y) => r.slice(0, n).split('').map((_, x) => (rows[y - 1] || '.'.repeat(r.length))[x]).join('') + r.slice(n));
+  const FR = {};
+  for (const [k, s] of Object.entries(SPR)) FR[k] = [bake(s.rows, s.pal, s.fog), bake(wag(s.rows, s.tail), s.pal, s.fog)];
+  FR.krake = OCTO.legs.map((l) => bake(OCTO.head.concat(l), OCTO.pal, OCTO.fog));
+
+  // a = Tiefe (0–1), in der die Figur auf Augenhöhe ist; y0 = Lage im Bild dort
+  const life = [];
+  for (let i = 0; i < 5; i++) { // Schwärme in der Sonnenlichtzone
+    const kind = i % 2 ? 'tuerkis' : 'gelb', dir = Math.random() < 0.5 ? 1 : -1;
+    const a = rnd(0.02, 0.3), y0 = rnd(0.12, 0.85), x0 = Math.random(), v = rnd(0.025, 0.045);
+    for (let k = 0, n = Math.round(rnd(5, 9)); k < n; k++) {
+      life.push({ kind, a, y0, x: x0 + rnd(-0.07, 0.07), dy: rnd(-0.06, 0.06), dir, v, size: 1, ph: rnd(0, 6.28), alpha: 0.9 });
+    }
+  }
+  for (let i = 0; i < 3; i++) life.push({ kind: 'makrele', a: rnd(0.22, 0.45), y0: rnd(0.2, 0.8), x: Math.random(), dy: 0, dir: i % 2 ? 1 : -1, v: rnd(0.03, 0.05), size: 1.5, ph: rnd(0, 6.28), alpha: 0.85 });
+  for (let i = 0; i < 2; i++) life.push({ kind: 'barsch', a: 0.47 + i * 0.14, y0: rnd(0.35, 0.7), x: Math.random(), dy: 0, dir: i ? -1 : 1, v: 0.012, size: 2, ph: rnd(0, 6.28), alpha: 0.8, slow: true });
+  life.push({ kind: 'angler', a: 0.96, y0: 0.78, y0b: 0.88, x: 0.3, dy: 0, dir: 1, v: 0.008, size: 1.6, ph: 0, alpha: 0.85, slow: true, lure: true });
+  life.push({ kind: 'krake', a: 0.9, y0: 0.46, y0b: 0.64, x: 0.74, dy: 0, dir: 1, v: 0, size: 2, ph: 0, alpha: 0.85, octo: true });
+
+  let last = 0;
+  function drawLife(ctx, w, h, p, now) {
+    const dt = last ? Math.min(0.05, (now - last) / 1000) : 0; last = now;
+    const px = Math.max(3, Math.round(Math.min(w, h) / 200));
+    ctx.imageSmoothingEnabled = false;
+    for (const f of life) {
+      // auf schmalen Bildschirmen steht der Text oben: Krake und Anglerfisch tiefer setzen
+      const y0 = w < 820 && f.y0b ? f.y0b : f.y0;
+      let y = y0 + f.dy + (f.a - p) * 2.4; // ziehen beim Abtauchen nach oben vorbei
+      if (y < -0.3 || y > 1.3) continue;
+      if (!reduce) f.x += f.dir * f.v * dt;
+      if (f.x > 1.25) f.x = -0.25; if (f.x < -0.25) f.x = 1.25;
+      const cell = Math.round(px * f.size);
+      let img, frame = 0;
+      if (f.octo) {
+        const t = reduce ? 0 : now / 1700;
+        frame = Math.sin(t * 6.28) > 0 ? 1 : 0; // Arme zusammen = Schub nach oben
+        y += Math.sin(t * 6.28 + 1) * 0.03; f.x = 0.74 + Math.sin(t * 0.7) * 0.04;
+        img = FR.krake[frame];
+      } else {
+        frame = reduce ? 0 : Math.floor(now / (f.slow ? 420 : 200) + f.ph) % 2;
+        y += Math.sin(now / (f.slow ? 2400 : 900) + f.ph) * 0.008;
+        img = FR[f.kind][frame];
+      }
+      const W = img.width * cell, H = img.height * cell;
+      const X = Math.round(f.x * w - W / 2), Y = Math.round(y * h - H / 2);
+      ctx.globalAlpha = f.alpha;
+      if (f.dir < 0) { ctx.save(); ctx.translate(X + W, Y); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, W, H); ctx.restore(); }
+      else ctx.drawImage(img, X, Y, W, H);
+      if (f.lure) { // Leuchtköder des Anglerfischs
+        const lx = f.dir > 0 ? X + 16 * cell : X + W - 16 * cell, ly = Y + 3 * cell;
+        ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(now / 700));
+        ctx.fillStyle = '#9EF7E8'; ctx.shadowColor = '#3FE6D0'; ctx.shadowBlur = 18;
+        ctx.fillRect(lx - cell, ly - cell, cell * 2, cell * 2); ctx.shadowBlur = 0;
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function run() {
     if (running) return; running = true;
     const step = (now) => {
@@ -269,6 +426,7 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
       rays.style.opacity = String(clamp(1 - p * 3));
       const { ctx, w, h } = fitCanvas(cv);
       ctx.clearRect(0, 0, w, h);
+      drawLife(ctx, w, h, p, now);
       for (const j of junk) {
         if (p > j.gone + 0.08) continue;
         const fade = clamp((j.gone + 0.08 - p) / 0.08);

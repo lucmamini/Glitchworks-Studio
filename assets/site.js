@@ -88,9 +88,9 @@ function whenVisible(el, cb) {
   layers.forEach((L, li) => cells.forEach((c, i) => parts.push({
     L, li, gx: c.gx + L.off, gy: c.gy, row: c.row,
     x: 0, y: 0, vx: 0, vy: 0,
-    t0: reduce ? 0 : 200 + c.gx * 55 + rnd(0, 420) + li * 70,
+    t0: reduce ? 0 : 150 + c.gx * 45 + c.gy * 25 + rnd(0, 160) + li * 40,
     sx: rnd(-1, 1), sy: rnd(-1, 1), // Richtung beim Wegscrollen
-    fx: rnd(-1, 1) * 900, fy: rnd(-1, 1) * 700, // Startversatz beim Einfliegen
+    fx: rnd(-6, 6), fy: rnd(18, 42), // sanfter Start: Pixel steigen leicht von unten auf
   })));
 
   let W = 0, H = 0, S = 0, ox = 0, oy = 0, ctx, started = performance.now();
@@ -114,11 +114,11 @@ function whenVisible(el, cb) {
 
   hero.addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); px = e.clientX - r.left; py = e.clientY - r.top; }, { passive: true });
   hero.addEventListener('pointerleave', () => { px = py = -1e4; });
-  hero.addEventListener('pointerdown', (e) => { if (e.target === cv || e.target === hero) glitch(1.3); });
+  hero.addEventListener('pointerdown', (e) => { if (e.target === cv || e.target === hero) glitch(0.8); });
 
   function glitch(power = 1) {
     const now = performance.now();
-    glitchUntil = now + 180 + power * 80;
+    glitchUntil = now + 110 + power * 60;
     bands = Array.from({ length: 1 + Math.round(rnd(1, 3) * power) }, () => ({ row: Math.floor(rnd(0, ROWS)), dx: rnd(-1.6, 1.6) * power }));
     if (wordmark) { wordmark.classList.add('glitch'); setTimeout(() => wordmark.classList.remove('glitch'), 120 + power * 70); }
   }
@@ -136,7 +136,7 @@ function whenVisible(el, cb) {
       const R = S * 3.2, R2 = R * R;
       const sp = S / SUB;
       for (let li = 0; li < 3; li++) {
-        ctx.fillStyle = layers[li].color;
+        ctx.fillStyle = layers[li].color; ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = li < 2 ? 'lighter' : 'source-over';
         for (const p of parts) {
           if (p.li !== li) continue;
@@ -144,29 +144,31 @@ function whenVisible(el, cb) {
           if (gl) for (const b of bands) if (b.row === p.row) hx += b.dx * S * (li === 2 ? 0.6 : 1.4);
           if (gl && li < 2) hx += p.L.off * S * 2.2;
           hx += p.sx * scrollP * W * 0.7; hy += p.sy * scrollP * H * 0.9 - scrollP * H * 0.2;
-          if (t < p.t0) { hx += p.fx; hy += p.fy; }
+          const a = reduce ? 1 : clamp((t - p.t0) / 600);
+          if (a <= 0) { p.x = hx + p.fx; p.y = hy + p.fy; continue; }
           const dx = p.x - px, dy = p.y - py, d2 = dx * dx + dy * dy;
           if (d2 < R2) {
-            const f = (1 - Math.sqrt(d2) / R) * 3.2 * p.L.push;
+            const f = (1 - Math.sqrt(d2) / R) * 2.2 * p.L.push;
             const d = Math.sqrt(d2) || 1;
             p.vx += (dx / d) * f; p.vy += (dy / d) * f;
           }
-          p.vx = (p.vx + (hx - p.x) * 0.075) * 0.8;
-          p.vy = (p.vy + (hy - p.y) * 0.075) * 0.8;
+          p.vx = (p.vx + (hx - p.x) * 0.06) * 0.78;
+          p.vy = (p.vy + (hy - p.y) * 0.06) * 0.78;
           p.x += p.vx; p.y += p.vy;
+          ctx.globalAlpha = a;
           ctx.fillRect(Math.floor(p.x), Math.floor(p.y), Math.ceil(sp) + 1, Math.ceil(sp) + 1);
         }
       }
       // kleine Deko-Pixel wie im Logo
       ctx.globalCompositeOperation = 'source-over';
       const deco = { c: '#00E5FF', p: '#FF2E88', d: '#3A3A52' };
-      const appear = clamp((t - 1400) / 400);
+      const appear = clamp((t - 1300) / 700);
       DECO.forEach(([x, y, c], i) => {
         const s = S * 0.7 * clamp(appear * 1.4 - i * 0.08);
         if (s <= 0) return;
         ctx.globalAlpha = 1 - scrollP;
         ctx.fillStyle = deco[c];
-        ctx.fillRect(ox + x * S + (S * 0.7 - s) / 2 + (gl ? rnd(-6, 6) : 0), oy + y * S - scrollP * H * 0.3, s, s);
+        ctx.fillRect(ox + x * S + (S * 0.7 - s) / 2 + (gl ? rnd(-3, 3) : 0), oy + y * S - scrollP * H * 0.3, s, s);
       });
       ctx.globalAlpha = 1;
       requestAnimationFrame(step);
@@ -175,10 +177,10 @@ function whenVisible(el, cb) {
   }
   loop();
 
-  setTimeout(() => { document.body.classList.add('ready'); if (!reduce) glitch(1.5); }, reduce ? 0 : 1500);
+  setTimeout(() => document.body.classList.add('ready'), reduce ? 0 : 1300);
   if (!reduce) {
-    const idle = () => setTimeout(() => { if (!document.hidden && scrollY < H) glitch(rnd(0.4, 0.9)); idle(); }, rnd(3500, 7000));
-    setTimeout(idle, 3200);
+    const idle = () => setTimeout(() => { if (!document.hidden && scrollY < H) glitch(rnd(0.25, 0.5)); idle(); }, rnd(6000, 11000));
+    setTimeout(idle, 4500);
   }
 })();
 

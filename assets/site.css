@@ -76,9 +76,9 @@ body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:40;
 @media (max-height:720px){.hero-inner{gap:18px;bottom:40px}}
 
 /* Glitch-Zustand fürs Wortlogo */
-.wordmark.glitch .wm-c{transform:translate(-14px,-2px)}
-.wordmark.glitch .wm-p{transform:translate(12px,3px)}
-.wordmark.glitch .wm-w{transform:translateX(3px)}
+.wordmark.glitch .wm-c{transform:translate(-6px,-1px)}
+.wordmark.glitch .wm-p{transform:translate(5px,1px)}
+.wordmark.glitch .wm-w{transform:translateX(1px)}
 .wordmark g{transition:transform .06s steps(2)}
 
 /* ---------- Abschnitte ---------- */

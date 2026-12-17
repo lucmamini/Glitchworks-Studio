@@ -1,7 +1,9 @@
 # glitchworks.de
 
 GitHub Pages veröffentlicht den Hauptordner (Branch `main`, Domain glitchworks.de):
-- `index.html` – Startseite Glitchworks Studio
+- `index.html` – Startseite (One-Pager), Stil in `assets/site.css`, Animationen in `assets/site.js`
+  - Discord-Link und Fahrplan oben in `assets/site.js` pflegen (`DISCORD_URL`, `ROADMAP`)
+- `impressum.html` – Impressum und Datenschutz
 - `dashboard/` – NAL Team-Portal (Login über Supabase)
 - `supabase/schema.sql` – Datenbank (Tabelle `items`, Zugriff nur für Team-Mitglieder)
 - `desktop-bridge/` – Update für die NAL-Desktop-App, damit sie die Online-Version öffnet

@@ -257,8 +257,8 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
   const bubbles = Array.from({ length: 50 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(1, 4), v: rnd(0.001, 0.003) }));
   const glow = Array.from({ length: 26 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(1, 2.5), ph: rnd(0, 6.28) }));
 
-  /* Pixel-Meeresbewohner im Hintergrund: oben Fischschwärme, tiefer Makrelen
-     und Zackenbarsche, in der Mitternachtszone Krake und Anglerfisch.
+  /* Pixel-Meeresbewohner im Hintergrund: oben Fischschwärme, tiefer Makrelen,
+     in der Mitternachtszone ein Riesenkalmar und ein Anglerfisch.
      Jede Figur ist ein Pixelraster (Blick nach rechts, '.' = leer). */
   const SPR = {
     gelb: { tail: 3, fog: 0.12, pal: { t: '#D99A2B', b: '#F2C14E', l: '#FBE6A2', e: '#14202A' }, rows: [
@@ -283,21 +283,6 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
       'dd..lllllllllllll.',
       'd.....llllllll....',
       '........ff........'] },
-    barsch: { tail: 5, fog: 0.34, pal: { d: '#5B3A2E', b: '#8A5A3C', s: '#C08A5A', l: '#D8B48A', e: '#0E0A08', w: '#F2E6D0', m: '#3A2219' }, rows: [
-      '..............dddd............',
-      '...........ddddddddd..........',
-      '.d.......ddddddddddddd........',
-      '.dd....ddbbbbbbbbbbbbbbd......',
-      '.ddd..dbbbsbbbbsbbbbsbbbbd....',
-      'ddddddbbbbbbbbbbbbbbbbbbbbbd..',
-      'dddddbbbsbbbbsbbbbsbbbbbbwebd.',
-      'ddddbbbbbbbbbbbbbbbbbbbbbbbbbb',
-      'ddddbbbsbbbbsbbbbsbbbbbbbmmmmm',
-      'dddddblllllllllllllllllllllll.',
-      '.ddd..llllllllllllllllllllll..',
-      '.dd....llllllllllllllllllll...',
-      '.d.......llll....llll..lll....',
-      '..........ll......ll..........'] },
     angler: { tail: 3, fog: 0.42, pal: { d: '#1F2A33', b: '#2E3D49', l: '#3E5160', w: '#E8F0F2', e: '#9EF7E8', g: '#3FE6D0', s: '#4E6677' }, rows: [
       '...........sss.......',
       '..........s...s......',
@@ -312,38 +297,51 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
       'd....llllllllllwbwbw.',
       '.......lllllllll.....'] },
   };
-  const OCTO = {
-    fog: 0.3, pal: { o: '#B23A5E', h: '#E26A8C', d: '#7A2242', w: '#F6E9EE', k: '#120A0E' },
-    head: [
-      '.......oooooo.......',
-      '.....oooooooooo.....',
-      '....oohhoooooooo....',
-      '....ohhooooooooo....',
-      '...oooooooooooooo...',
-      '...oooooooooooooo...',
-      '...oooooooooooooo...',
-      '....oooooooooooo....',
-      '....owwooooooowwo...',
-      '....owkooooooowko...',
-      '...ddoooooooooodd...',
-      '..oooooooooooooooo..'],
-    legs: [[
-      '..oo.oo.oooo.oo.oo..',
-      '.oo..oo..oo..oo..oo.',
-      '.oh..oo..oh..oo..ho.',
-      'oo...oh..oo..ho...oo',
-      'oo..oo...oo...oo..oo',
-      '.oo.oo..oo.....oo.o.',
-      '..o..oo.o......o...o',
-      '.o....o..o....o.....'], [
-      '..oo.oo.oooo.oo.oo..',
-      '..oo.oo..oo..oo.oo..',
-      '..oh..oo.oh.oo..ho..',
-      '...oo.oh.oo.ho.oo...',
-      '...oo..o.oo.o..oo...',
-      '....oo.o.oo.o.oo....',
-      '.....o..o..o..o.....',
-      '....o...o..o...o....']],
+  // Riesenkalmar: Mantel mit Flossen oben, große Augen, Arme und zwei lange Fangarme
+  const SQUID = {
+    fog: 0.3, pal: { r: '#C1442E', h: '#E27A5A', d: '#7E2618', w: '#F4E6DC', k: '#120806' },
+    body: [
+      '.......rr.......',
+      '......rrrr......',
+      '....rrrrrrrr....',
+      '..rrrrhrrrrrrr..',
+      'rrrrrhhrrrrrrrrr',
+      '..rrrhrrrrrrrr..',
+      '....rhrrrrrr....',
+      '.....rhrrrrd....',
+      '.....rhrrrrd....',
+      '.....rhrrrrd....',
+      '.....rrrrrrd....',
+      '.....rrrrrrd....',
+      '.....rrrrrrd....',
+      '....rrrrrrrrd...',
+      '....rrrrrrrrd...',
+      '...wwwrrrrwww...',
+      '...wkwrrrrwkw...',
+      '....rrrrrrrr....'],
+    arms: [[
+      '....rr.rr.rr....',
+      '...rr.r..r.rr...',
+      '...r.rr..rr.r...',
+      '..rr.r....r.rr..',
+      '..r..r....r..r..',
+      '.....r....r.....',
+      '....r......r....',
+      '....r......r....',
+      '...rr......rr...',
+      '...hr......rh...',
+      '....r......r....'], [
+      '.....rrrrrr.....',
+      '.....rr..rr.....',
+      '.....r.rr.r.....',
+      '....rr.rr.rr....',
+      '....r..rr..r....',
+      '......r..r......',
+      '......r..r......',
+      '.....r....r.....',
+      '.....rr..rr.....',
+      '.....hr..rh.....',
+      '......r..r......']],
   };
   const FOG = '#06273A';
   // Raster -> kleines Canvas (1 Pixel je Zelle), leicht in Wasserfarbe getönt
@@ -359,7 +357,7 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
   const wag = (rows, n) => rows.map((r, y) => r.slice(0, n).split('').map((_, x) => (rows[y - 1] || '.'.repeat(r.length))[x]).join('') + r.slice(n));
   const FR = {};
   for (const [k, s] of Object.entries(SPR)) FR[k] = [bake(s.rows, s.pal, s.fog), bake(wag(s.rows, s.tail), s.pal, s.fog)];
-  FR.krake = OCTO.legs.map((l) => bake(OCTO.head.concat(l), OCTO.pal, OCTO.fog));
+  FR.kalmar = SQUID.arms.map((l) => bake(SQUID.body.concat(l), SQUID.pal, SQUID.fog));
 
   // a = Tiefe (0–1), in der die Figur auf Augenhöhe ist; y0 = Lage im Bild dort
   const life = [];
@@ -371,9 +369,8 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
     }
   }
   for (let i = 0; i < 3; i++) life.push({ kind: 'makrele', a: rnd(0.22, 0.45), y0: rnd(0.2, 0.8), x: Math.random(), dy: 0, dir: i % 2 ? 1 : -1, v: rnd(0.03, 0.05), size: 1.5, ph: rnd(0, 6.28), alpha: 0.85 });
-  for (let i = 0; i < 2; i++) life.push({ kind: 'barsch', a: 0.47 + i * 0.14, y0: rnd(0.35, 0.7), x: Math.random(), dy: 0, dir: i ? -1 : 1, v: 0.012, size: 2, ph: rnd(0, 6.28), alpha: 0.8, slow: true });
   life.push({ kind: 'angler', a: 0.96, y0: 0.78, y0b: 0.88, x: 0.3, dy: 0, dir: 1, v: 0.008, size: 1.6, ph: 0, alpha: 0.85, slow: true, lure: true });
-  life.push({ kind: 'krake', a: 0.9, y0: 0.46, y0b: 0.64, x: 0.74, dy: 0, dir: 1, v: 0, size: 2, ph: 0, alpha: 0.85, octo: true });
+  life.push({ kind: 'kalmar', a: 0.9, y0: 0.46, y0b: 0.66, x: 0.74, dy: 0, dir: 1, v: 0, size: 2, ph: 0, alpha: 0.85, octo: true });
 
   let last = 0;
   function drawLife(ctx, w, h, p, now) {
@@ -381,7 +378,7 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
     const px = Math.max(3, Math.round(Math.min(w, h) / 200));
     ctx.imageSmoothingEnabled = false;
     for (const f of life) {
-      // auf schmalen Bildschirmen steht der Text oben: Krake und Anglerfisch tiefer setzen
+      // auf schmalen Bildschirmen steht der Text oben: Kalmar und Anglerfisch tiefer setzen
       const y0 = w < 820 && f.y0b ? f.y0b : f.y0;
       let y = y0 + f.dy + (f.a - p) * 2.4; // ziehen beim Abtauchen nach oben vorbei
       if (y < -0.3 || y > 1.3) continue;
@@ -391,9 +388,9 @@ const fmt = (n) => Math.round(n).toLocaleString('de-DE');
       let img, frame = 0;
       if (f.octo) {
         const t = reduce ? 0 : now / 1700;
-        frame = Math.sin(t * 6.28) > 0 ? 1 : 0; // Arme zusammen = Schub nach oben
+        frame = Math.sin(t * 6.28) > 0 ? 1 : 0; // Arme zusammen = Schub nach oben (Kalmar)
         y += Math.sin(t * 6.28 + 1) * 0.03; f.x = 0.74 + Math.sin(t * 0.7) * 0.04;
-        img = FR.krake[frame];
+        img = FR.kalmar[frame];
       } else {
         frame = reduce ? 0 : Math.floor(now / (f.slow ? 420 : 200) + f.ph) % 2;
         y += Math.sin(now / (f.slow ? 2400 : 900) + f.ph) * 0.008;

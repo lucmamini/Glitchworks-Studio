@@ -1,7 +1,8 @@
 /* ================= NAL Web – Login & Online-Daten (Supabase) =================
    Stellt dieselbe Schnittstelle bereit wie die Desktop-App (window.nl), nur online:
    - Anmeldung mit E-Mail + Passwort (keine freie Registrierung)
-   - Alle Einträge (Team, Projekte, Aufgaben, Tresor) liegen in der Tabelle "items"
+   - Alle Einträge (Team, Projekte, Aufgaben, Termine, Chat, Tresor) liegen in der Tabelle "items",
+     Datei-Anhänge im privaten Speicher "nal-files"
    - Änderungen der anderen kommen per Echtzeit-Kanal sofort an
    - Pro Eintrag gewinnt die neuere Änderung (das prüft auch die Datenbank)
    Der Passwort-Tresor wird weiterhin im Browser verschlüsselt – online liegt nur Chiffretext.
@@ -20,6 +21,8 @@
   const LS = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
 
   // ---------- Hilfsfunktionen ----------
+  // Eintragsart in der Datenbank -> Liste im App-Datenstand
+  const LISTS = { team: 'team', project: 'projects', task: 'tasks', event: 'events', msg: 'messages', note: 'notes', file: 'files' };
   const key = (kind, id) => `${kind}:${id}`;
   function put(r) {
     const k = key(r.kind, r.id), cur = rows.get(k);
@@ -27,9 +30,9 @@
     return false;
   }
   function buildData() {
-    const d = { version: 1, team: [], projects: [], tasks: [], events: [], deleted: {} };
+    const d = { version: 1, team: [], projects: [], tasks: [], events: [], messages: [], notes: [], files: [], deleted: {} };
     for (const r of rows.values()) {
-      const list = r.kind === 'team' ? d.team : r.kind === 'project' ? d.projects : r.kind === 'task' ? d.tasks : r.kind === 'event' ? d.events : null;
+      const list = LISTS[r.kind] ? d[LISTS[r.kind]] : null;
       if (!list) continue;
       if (r.deleted) { d.deleted[r.id] = Number(r.updated_at); continue; }
       list.push(r.data);
@@ -114,10 +117,10 @@
         if ((sent.get(key(kind, it.id)) || 0) < ts) out.push({ kind, id: it.id, data: it, updated_at: ts, deleted: false, updated_by: it.updatedBy || me });
       }
     };
-    add('team', d.team); add('project', d.projects); add('task', d.tasks); add('event', d.events);
+    for (const [kind, list] of Object.entries(LISTS)) add(kind, d[list]);
     // Löschungen: zu welcher Art gehört die ID?
     for (const [id, ts] of Object.entries(d.deleted || {})) {
-      for (const kind of ['task', 'event', 'project', 'team']) {
+      for (const kind of Object.keys(LISTS)) {
         const k = key(kind, id), r = rows.get(k);
         if (r && !(r.deleted && Number(r.updated_at) >= ts) && (sent.get(k) || 0) < ts) out.push({ kind, id, data: r.data, updated_at: ts, deleted: true, updated_by: me });
       }
@@ -168,6 +171,22 @@
     chooseFolder: async () => null, resetFolder: async () => null, openFolder: async () => {},
     minimize: () => desktop?.minimize(), maximize: () => desktop?.maximize(), close: () => desktop?.close(),
     inDesktopApp: !!desktop,
+    // ---------- Datei-Anhänge (privater Speicher, nur für Teammitglieder) ----------
+    uploadFile: async (file, folder) => {
+      if (file.size > 25 * 1024 * 1024) throw new Error(`„${file.name}“ ist größer als 25 MB.`);
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const safe = file.name.normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-80) || 'datei';
+      const path = `${String(folder).replace(/[^\w\-]/g, '')}/${id}-${safe}`;
+      const { error } = await sb.storage.from('nal-files').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+      if (error) throw new Error(/exceeded|too large|size/i.test(error.message) ? `„${file.name}“ ist zu groß (max. 25 MB).` : error.message);
+      return { id, path };
+    },
+    fileUrl: async (path, download) => {
+      const { data, error } = await sb.storage.from('nal-files').createSignedUrl(path, 300, download ? { download } : undefined);
+      if (error) throw new Error(error.message);
+      return data.signedUrl;
+    },
+    removeFiles: async (paths) => { if (paths.length) await sb.storage.from('nal-files').remove(paths); },
     logout: async () => { await sb.auth.signOut(); localStorage.removeItem('nal-me'); location.reload(); },
     changePassword: async (pw) => { const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw new Error(error.message); },
     ready: () => readyPromise,

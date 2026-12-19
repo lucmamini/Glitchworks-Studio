@@ -65,6 +65,14 @@ const I = {
   swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12Z"/>',
+  clip: '<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>',
+  send: '<path d="M4 12 20 4l-6 16-3-7-7-1Z"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
+  pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
 };
 // Ereignisse im Kalender (Release, Meeting …)
@@ -109,6 +117,7 @@ const state = {
   me: null, settings: {}, data: null,
   view: 'projects', projectId: null, tab: 'overview',
   boardFilter: 'all', search: '', calMonth: null,
+  chatChannel: 'project', chatDraft: {}, chatAttach: {}, chatAtBottom: true,
 };
 
 function seed() {
@@ -136,7 +145,7 @@ function seed() {
 function migrate(d) {
   d.deleted = d.deleted || {};
   if (!Array.isArray(d.team)) d.team = [];
-  if (!Array.isArray(d.events)) d.events = [];
+  for (const k of ['events', 'messages', 'notes', 'files']) if (!Array.isArray(d[k])) d[k] = [];
   // Feste IDs: alle PCs erzeugen dieselben Standard-Mitglieder -> kein Doppeln beim Sync
   for (const m of DEFAULT_TEAM) if (!d.team.some((x) => x.id === m.id) && !d.deleted[m.id]) { d.team.push({ ...m, createdAt: 1, updatedAt: 1 }); d.__migrated = true; }
   d.tasks.forEach((t) => { if (t.assignee === 'Beide') { t.assignee = ALL; t.updatedAt = (t.updatedAt || 0) + 1; d.__migrated = true; } });
@@ -150,7 +159,7 @@ function migrate(d) {
 function mergeData(a, b) {
   const out = { ...a, ...b, version: 1, deleted: { ...(a.deleted || {}) } };
   for (const [id, t] of Object.entries(b.deleted || {})) out.deleted[id] = Math.max(out.deleted[id] || 0, t);
-  for (const key of ['team', 'projects', 'tasks', 'events']) {
+  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files']) {
     const map = new Map();
     for (const item of [...(a[key] || []), ...(b[key] || [])]) {
       const cur = map.get(item.id);
@@ -189,7 +198,12 @@ api.onDataChanged((d) => {
   const incoming = mergeData(state.data, inc);          // zusammenführen statt ersetzen
   if (dataSig(incoming) === dataSig(state.data)) return; // nichts Neues -> nichts tun
   const before = new Set(state.data.tasks.map((t) => t.id));
+  const beforeMsg = new Set((state.data.messages || []).map((m) => m.id));
+  const beforeNote = new Set((state.data.notes || []).map((n) => n.id));
   state.data = incoming;
+  notifyIncoming(incoming, beforeMsg, beforeNote);
+  refreshChat();
+  try { $('#modalRoot').__refresh?.(); } catch {}
   const fresh = d.tasks.filter((t) => !before.has(t.id) && t.createdBy !== state.me && (t.assignee === state.me || t.assignee === ALL));
   fresh.forEach((t) => {
     toast(`${t.createdBy} hat dir eine Aufgabe gegeben: ${t.title}`, 'bolt');
@@ -218,6 +232,33 @@ function matchSearch(t) {
   const q = state.search.trim().toLowerCase(); if (!q) return true;
   return [t.title, t.description, t.category, t.assignee].join(' ').toLowerCase().includes(q);
 }
+// ---------- Chat, Stand-Updates, Dateien ----------
+const MSG_MAX = 4000, MAX_ATTACH = 5, FILE_MAX = 25 * 1024 * 1024;
+const chatChannelOf = () => (state.chatChannel === 'general' ? 'general' : state.projectId);
+const msgsOf = (ch) => (state.data.messages || []).filter((m) => m.channel === ch).sort((a, b) => a.createdAt - b.createdAt);
+const notesOf = (tid) => (state.data.notes || []).filter((n) => n.taskId === tid).sort((a, b) => b.createdAt - a.createdAt);
+const filesOf = (tid) => (state.data.files || []).filter((f) => f.taskId === tid).sort((a, b) => b.createdAt - a.createdAt);
+const msgsAbout = (tid) => (state.data.messages || []).filter((m) => (m.taskIds || []).includes(tid)).sort((a, b) => b.createdAt - a.createdAt);
+const taskById = (id) => state.data.tasks.find((t) => t.id === id);
+const progOf = (t) => (t.status === 'done' ? 100 : Math.max(0, Math.min(100, Number(t.progress) || 0)));
+// Gelesen-Stand pro Kanal – lokal im Browser, pro Person
+const readKey = () => `nal-read:${state.me}`;
+const readMap = () => { try { return JSON.parse(localStorage.getItem(readKey())) || {}; } catch { return {}; } };
+function markRead(ch) { const m = readMap(); m[ch] = now(); try { localStorage.setItem(readKey(), JSON.stringify(m)); } catch {} }
+const unreadIn = (ch) => { const t = readMap()[ch] || 0; return (state.data.messages || []).filter((m) => m.channel === ch && m.author !== state.me && m.createdAt > t).length; };
+const badge = (n, cls = 'hot') => (n ? `<span class="count ${cls}">${n > 99 ? '99+' : n}</span>` : '');
+const fmtSize = (b) => (b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Nachrichtentext sicher anzeigen: erst alles maskieren, dann Links und @Erwähnungen hervorheben
+function fmtMsg(text) {
+  let h = esc(text).replace(/https?:\/\/[^\s<]+/g, (u) => { const tail = (u.match(/(?:[.,!?:;)\]]|&#39;|&quot;)+$/) || [''])[0]; const url = u.slice(0, u.length - tail.length); return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${tail}`; });
+  const names = PEOPLE_FN().map(reEsc).join('|');
+  if (names) h = h.replace(new RegExp(`@(${names})(?![\\wäöüß])`, 'gi'), '<span class="mention">@$1</span>');
+  return h;
+}
+const mentionsMe = (text) => new RegExp(`@${reEsc(state.me || '')}(?![\\wäöüß])`, 'i').test(text || '');
+
 // Feste Spiel-Logos: Deep Cleaners und Expedition Cleaning (eigenes hochgeladenes Logo hat Vorrang)
 function builtinLogo(p) {
   if (p.logo === 'builtin:deepcleaners' || (!p.logo && /deep\s*clean/i.test(p.name))) return 'logo-deepcleaners.png';
@@ -297,8 +338,9 @@ function viewProjects() {
     const ts = tasksOf(p.id), done = ts.filter((t) => t.status === 'done').length;
     const open = ts.length - done, over = ts.filter(isOverdue).length, mine = forPerson(ts, state.me).filter((t) => t.status !== 'done').length;
     const pct = ts.length ? Math.round(done / ts.length * 100) : 0;
+    const unread = unreadIn(p.id);
     return `<div class="glass proj-card" data-open="${p.id}" style="--c:${p.color};animation-delay:${i * 60}ms">
-      <div class="pc-top">${projLogo(p)}<div><h3>${esc(p.name)}</h3><span class="chip" style="margin-top:6px">${ts.length} Aufgaben</span></div></div>
+      <div class="pc-top">${projLogo(p)}<div><h3>${esc(p.name)}</h3><span class="chip" style="margin-top:6px">${ts.length} Aufgaben</span>${unread ? `<span class="chip chat-new" data-open-chat="${p.id}" style="margin-top:6px">${ic('chat')} ${unread} neu</span>` : ''}</div></div>
       <div class="desc">${esc(p.description || 'Keine Beschreibung')}</div>
       ${(() => { const e = nextEvents(p.id, 1)[0]; return e ? `<div class="pc-evt" style="--ec:${evType(e)[1]}">${ic(evType(e)[2])}<b>${esc(e.title)}</b><span>${relDay(e.date)} · ${fmtDate(e.date)}</span></div>` : ''; })()}
       <div class="pc-stats"><span><b>${open}</b>offen</span><span><b>${mine}</b>für dich</span><span><b style="color:${over ? 'var(--bad)' : 'inherit'}">${over}</b>überfällig</span><span style="margin-left:auto"><b>${pct}%</b></span></div>
@@ -309,7 +351,7 @@ function viewProjects() {
     <div class="ps-head"><div>
       <div class="hello">${av(state.me)} ${greet}, ${state.me}</div>
       <h1>Welches <em>Projekt</em> heute?</h1></div>
-      <div class="row-btns"><button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
+      <div class="row-btns">${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
         <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
     </div>
     <div class="ps-grid">${cards}
@@ -321,7 +363,14 @@ function viewProjects() {
     </div>`;
 }
 function bindProjects() {
-  $$('[data-open]').forEach((el) => el.onclick = () => { state.projectId = el.dataset.open; state.view = 'workspace'; state.tab = 'overview'; state.search = ''; render(); });
+  $$('[data-open]').forEach((el) => el.onclick = (e) => {
+    const chat = e.target.closest('[data-open-chat]');
+    state.projectId = el.dataset.open; state.view = 'workspace'; state.tab = chat ? 'chat' : 'overview'; state.search = ''; if (chat) state.chatChannel = 'project'; render();
+  });
+  if ($('#openTeamChat')) $('#openTeamChat').onclick = () => {
+    if (!proj()) state.projectId = state.data.projects[0].id;
+    state.view = 'workspace'; state.tab = 'chat'; state.chatChannel = 'general'; state.search = ''; render();
+  };
   $('#newProj').onclick = () => openProjectModal();
   if ($('#switchUser')) $('#switchUser').onclick = switchUser;
   $('#openSettings').onclick = () => { state.view = 'appsettings'; render(); };
@@ -344,10 +393,12 @@ function viewWorkspace() {
     ['overview', 'home', 'Übersicht', newCount ? `<span class="count hot">${newCount} neu</span>` : ''],
     ['board', 'board', 'Board', `<span class="count">${ts.filter((t) => t.status !== 'done').length}</span>`],
     ['calendar', 'cal', 'Kalender', ''],
+    ['chat', 'chat', 'Chat', badge(state.tab === 'chat' ? unreadIn(state.chatChannel === 'general' ? p.id : 'general') : unreadIn(p.id) + unreadIn('general'))],
     ['settings', 'gear', 'Einstellungen', ''],
   ];
   const titles = { overview: ['Übersicht', `${mineOpen} offene ${mineOpen===1?'Aufgabe':'Aufgaben'} für dich · ${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}`],
-    board: ['Board', 'Aufgaben per Drag & Drop verschieben'], calendar: ['Kalender', 'Ereignisse & Deadlines im Blick'], settings: ['Einstellungen', 'Projekt & App'] };
+    board: ['Board', 'Aufgaben per Drag & Drop verschieben'], calendar: ['Kalender', 'Ereignisse & Deadlines im Blick'], settings: ['Einstellungen', 'Projekt & App'],
+    chat: ['Chat', 'Fragen, Probleme & Absprachen – Aufgaben einfach anhängen'] };
   const [tt, sub] = titles[state.tab];
   return `<div class="ws">
     <aside class="glass sidebar">
@@ -362,10 +413,10 @@ function viewWorkspace() {
     </aside>
     <section class="content">
       <div class="topbar"><div><h2>${tt}</h2><div class="sub">${sub}</div></div>
-        ${state.tab !== 'settings' ? `<div class="search">${ic('search')}<input class="input" id="search" placeholder="Aufgaben durchsuchen…" value="${esc(state.search)}"></div>
-        <button class="btn primary" id="newTask">${ic('plus')} Neue Aufgabe</button>` : ''}
+        ${state.tab !== 'settings' && state.tab !== 'chat' ? `<div class="search">${ic('search')}<input class="input" id="search" placeholder="Aufgaben durchsuchen…" value="${esc(state.search)}"></div>` : ''}
+        ${state.tab !== 'settings' ? `<button class="btn primary" id="newTask">${ic('plus')} Neue Aufgabe</button>` : ''}
       </div>
-      <div class="view" id="view">${state.tab === 'overview' ? viewOverview(ts) : state.tab === 'board' ? viewBoard(ts) : state.tab === 'calendar' ? viewCalendar(ts) : viewSettings(p)}</div>
+      <div class="view ${state.tab === 'chat' ? 'chat-view' : ''}" id="view">${state.tab === 'overview' ? viewOverview(ts) : state.tab === 'board' ? viewBoard(ts) : state.tab === 'calendar' ? viewCalendar(ts) : state.tab === 'chat' ? viewChat() : viewSettings(p)}</div>
     </section></div>`;
 }
 
@@ -384,6 +435,9 @@ function taskCard(t, opts = {}) {
         ${dueChip}
         ${t.category ? `<span class="chip">${esc(t.category)}</span>` : ''}
         ${t.status === 'doing' && !opts.drag ? `<span class="chip mid">${ic('play')} In Arbeit</span>` : ''}
+        ${t.status !== 'done' && progOf(t) > 0 ? `<span class="chip prog" title="Stand: ${progOf(t)} %"><i style="width:${progOf(t)}%"></i><em>${progOf(t)} %</em></span>` : ''}
+        ${filesOf(t.id).length ? `<span class="chip" title="Dateien">${ic('clip')} ${filesOf(t.id).length}</span>` : ''}
+        ${msgsAbout(t.id).length ? `<span class="chip" title="Im Chat erwähnt">${ic('chat')} ${msgsAbout(t.id).length}</span>` : ''}
         ${t.createdBy !== t.assignee ? `<span class="from">von ${t.createdBy}</span>` : ''}
       </div>
     </div></div>`;
@@ -532,7 +586,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.1.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.2.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -587,7 +641,8 @@ function bindAppSettings() {
 // ---------- Events Workspace ----------
 function bindWorkspace() {
   const p = proj();
-  $$('[data-tab]').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; render(); });
+  $$('[data-tab]').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; if (state.tab === 'chat') state.chatAtBottom = true; render(); });
+  if (state.tab === 'chat') bindChat();
   $$('[data-person]').forEach((b) => b.onclick = () => { state.tab = 'board'; state.boardFilter = b.dataset.person; render(); });
   $('#backProj').onclick = () => { state.view = 'projects'; render(); };
   $('#switchUser').onclick = switchUser;
@@ -670,6 +725,176 @@ function bindWorkspace() {
   }
 }
 function markSeen(t) { t.seenBy = { ...(t.seenBy || {}), [state.me]: now() }; }
+
+// =====================================================================
+// ---------- Chat ----------
+// Zwei Kanäle: das aktuelle Projekt und „Ganzes Team“. Nachrichten können Aufgaben anhängen;
+// ein Klick darauf öffnet die Aufgabe. Neue Nachrichten kommen live (ohne dass dein Entwurf verloren geht).
+// =====================================================================
+function dayLabel(ts) {
+  const d = new Date(ts), t = new Date(); t.setHours(0, 0, 0, 0);
+  const n = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - t) / 864e5);
+  return n === 0 ? 'Heute' : n === -1 ? 'Gestern' : d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+function taskRef(id, opts = {}) {
+  const t = taskById(id);
+  if (!t) return `<div class="tref gone">${ic('alert')}<span>Aufgabe wurde gelöscht</span></div>`;
+  const pr = progOf(t), other = t.projectId !== state.projectId ? state.data.projects.find((x) => x.id === t.projectId) : null;
+  return `<button type="button" class="tref" data-open-task="${t.id}" style="--sc:${STATUS_COLOR[t.status]}">
+    <span class="tref-dot"></span>
+    <span class="tref-main"><b>${esc(t.title)}</b>
+      <span class="tref-sub">${STATUS[t.status]} · Stand ${pr} % · ${esc(t.assignee)}${other ? ` · ${esc(other.name)}` : ''}</span>
+      <span class="tref-bar"><i style="width:${pr}%"></i></span></span>
+    ${opts.remove ? `<span class="icon-btn sm" data-unattach="${t.id}" title="Entfernen">${ic('x')}</span>` : ic('arrow', 'icon tref-go')}
+  </button>`;
+}
+function chatListHtml(ch) {
+  const list = msgsOf(ch);
+  if (!list.length) return `<div class="chat-empty">${ic('chat')}<b>Noch keine Nachrichten</b><span>Schreib die erste – z. B. eine Frage oder ein Problem. Mit ${ic('clip')} hängst du eine Aufgabe an.</span></div>`;
+  let out = '', prev = null, prevDay = '';
+  for (const m of list) {
+    const day = new Date(m.createdAt).toDateString();
+    if (day !== prevDay) { out += `<div class="day-sep"><span>${dayLabel(m.createdAt)}</span></div>`; prev = null; prevDay = day; }
+    const mine = m.author === state.me, cont = prev && prev.author === m.author && m.createdAt - prev.createdAt < 5 * 60 * 1000;
+    out += `<div class="msg ${mine ? 'mine' : ''} ${cont ? 'cont' : ''} ${!mine && mentionsMe(m.text) ? 'ping' : ''}" data-msg="${m.id}">
+      ${mine ? '' : cont ? '<span class="av-sp"></span>' : av(m.author)}
+      <div class="msg-col">
+        ${cont ? '' : `<div class="msg-meta"><b>${esc(mine ? 'Du' : m.author)}</b><span>${fmtTime(m.createdAt)}</span></div>`}
+        <div class="bubble" title="${esc(new Date(m.createdAt).toLocaleString('de-DE'))}">
+          ${m.text ? `<div class="msg-text">${fmtMsg(m.text)}</div>` : ''}
+          ${(m.taskIds || []).length ? `<div class="msg-refs">${m.taskIds.map((id) => taskRef(id)).join('')}</div>` : ''}
+        </div>
+      </div>
+      ${mine ? `<button class="icon-btn sm msg-del" data-delmsg="${m.id}" title="Nachricht löschen">${ic('trash')}</button>` : ''}
+    </div>`;
+    prev = m;
+  }
+  return out;
+}
+const attChips = (ch) => (state.chatAttach[ch] || []).filter(taskById).map((id) => taskRef(id, { remove: true })).join('');
+function viewChat() {
+  const p = proj(), ch = chatChannelOf();
+  return `<div class="glass chat">
+    <div class="chat-head"><div class="seg chat-ch">
+      <button class="${ch !== 'general' ? 'on' : ''}" data-chan="project">${ic('chat')}<span>${esc(p.name)}</span>${ch !== 'general' ? '' : badge(unreadIn(p.id))}</button>
+      <button class="${ch === 'general' ? 'on' : ''}" data-chan="general">${ic('user')}<span>Ganzes Team</span>${ch === 'general' ? '' : badge(unreadIn('general'))}</button>
+    </div></div>
+    <div class="chat-list" id="chatList">${chatListHtml(ch)}</div>
+    <div class="composer">
+      <div class="att-row" id="attRow">${attChips(ch)}</div>
+      <div class="comp-row">
+        <button class="icon-btn" id="attTask" title="Aufgabe anhängen">${ic('clip')}</button>
+        <textarea class="input" id="chatInput" rows="1" maxlength="${MSG_MAX}" placeholder="Nachricht schreiben …">${esc(state.chatDraft[ch] || '')}</textarea>
+        <button class="btn primary" id="chatSend" title="Senden">${ic('send')}<span>Senden</span></button>
+      </div>
+      <div class="comp-hint">Enter = senden · Shift+Enter = neue Zeile · @Name erwähnt jemanden</div>
+    </div></div>`;
+}
+function bindChatRefs(scope) {
+  $$('[data-open-task]', scope).forEach((b) => b.onclick = (e) => {
+    if (e.target.closest('[data-unattach]')) { e.stopPropagation(); const ch = chatChannelOf(); state.chatAttach[ch] = (state.chatAttach[ch] || []).filter((x) => x !== e.target.closest('[data-unattach]').dataset.unattach); $('#attRow').innerHTML = attChips(ch); bindChatRefs($('#attRow')); return; }
+    openTaskById(b.dataset.openTask);
+  });
+  $$('[data-delmsg]', scope).forEach((b) => b.onclick = () => confirmModal('Nachricht löschen?', 'Sie verschwindet für alle im Team.', () => {
+    const id = b.dataset.delmsg; state.data.deleted[id] = now(); state.data.messages = state.data.messages.filter((m) => m.id !== id); persist(); refreshChat();
+  }));
+}
+function scrollChat(force) { const el = $('#chatList'); if (el && (force || state.chatAtBottom)) el.scrollTop = el.scrollHeight; }
+function bindChat() {
+  const ch = chatChannelOf(), inp = $('#chatInput'), list = $('#chatList');
+  markRead(ch);
+  $$('[data-chan]').forEach((b) => b.onclick = () => { state.chatChannel = b.dataset.chan; state.chatAtBottom = true; render(); });
+  bindChatRefs(list); bindChatRefs($('#attRow'));
+  list.onscroll = () => { state.chatAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60; };
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 160) + 'px'; };
+  inp.oninput = () => { state.chatDraft[ch] = inp.value; grow(); };
+  const touchDev = matchMedia('(hover: none)').matches;
+  inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !touchDev && !e.isComposing) { e.preventDefault(); sendMsg(); } };
+  $('#chatSend').onclick = () => { sendMsg(); if (!touchDev) inp.focus(); };
+  $('#attTask').onclick = () => openTaskPicker(ch, (ids) => { state.chatAttach[ch] = ids; $('#attRow').innerHTML = attChips(ch); bindChatRefs($('#attRow')); inp.focus(); });
+  grow();
+  requestAnimationFrame(() => scrollChat(true));
+  if (state.focusChat) { state.focusChat = false; setTimeout(() => inp.focus(), 60); }
+}
+function sendMsg() {
+  const ch = chatChannelOf(), inp = $('#chatInput');
+  const text = inp.value.trim().slice(0, MSG_MAX);
+  const taskIds = (state.chatAttach[ch] || []).filter(taskById).slice(0, MAX_ATTACH);
+  if (!text && !taskIds.length) return;
+  const m = { id: uid(), channel: ch, author: state.me, text, taskIds, createdAt: now() };
+  touch(m); state.data.messages.push(m);
+  state.chatDraft[ch] = ''; state.chatAttach[ch] = [];
+  inp.value = ''; inp.style.height = 'auto'; $('#attRow').innerHTML = '';
+  markRead(ch); state.chatAtBottom = true; persist(); refreshChat();
+  // Erlaubnis für Desktop-Benachrichtigungen einmalig beim ersten Senden erfragen (braucht einen Klick)
+  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+}
+// Nur die Nachrichtenliste neu zeichnen – Eingabefeld und Entwurf bleiben unangetastet
+function refreshChat() {
+  const el = $('#chatList');
+  if (!el || state.view !== 'workspace' || state.tab !== 'chat' || !proj()) return;
+  const ch = chatChannelOf();
+  el.innerHTML = chatListHtml(ch); bindChatRefs(el);
+  if (document.visibilityState === 'visible') markRead(ch);
+  scrollChat();
+  const other = ch === 'general' ? state.projectId : 'general', b = $(`[data-chan="${ch === 'general' ? 'project' : 'general'}"]`);
+  if (b) { $$('.count', b).forEach((x) => x.remove()); b.insertAdjacentHTML('beforeend', badge(unreadIn(other))); }
+  const tab = $('[data-tab="chat"]');
+  if (tab) { $$('.count', tab).forEach((x) => x.remove()); tab.insertAdjacentHTML('beforeend', badge(unreadIn(other))); }
+}
+function openTaskById(id) {
+  const t = taskById(id);
+  if (!t) return toast('Diese Aufgabe gibt es nicht mehr', 'alert');
+  if (t.projectId !== state.projectId) { state.projectId = t.projectId; if (state.tab === 'chat' && state.chatChannel !== 'general') state.tab = 'board'; }
+  state.view = 'workspace'; render();
+  openTaskModal(t);
+}
+// Aufgaben zum Anhängen auswählen (bis zu 5)
+function openTaskPicker(ch, onDone) {
+  const sel = new Set(state.chatAttach[ch] || []);
+  const pool = ch === 'general' ? state.data.tasks : tasksOf(state.projectId);
+  const pname = (t) => state.data.projects.find((p) => p.id === t.projectId)?.name || '';
+  const rows = (q) => {
+    const ql = q.trim().toLowerCase();
+    const list = sortTasks(pool.filter((t) => !ql || [t.title, t.description, t.assignee, t.category, pname(t)].join(' ').toLowerCase().includes(ql))).slice(0, 80);
+    return list.length ? list.map((t) => `<button type="button" class="pick-row ${sel.has(t.id) ? 'on' : ''}" data-pick="${t.id}" style="--sc:${STATUS_COLOR[t.status]}">
+      <span class="pick-box">${ic('check')}</span><span class="tref-dot"></span>
+      <span class="pick-main"><b>${esc(t.title)}</b><span>${STATUS[t.status]} · ${esc(t.assignee)} · Stand ${progOf(t)} %${ch === 'general' ? ' · ' + esc(pname(t)) : ''}</span></span></button>`).join('')
+      : '<div class="empty" style="padding:24px">Keine passende Aufgabe gefunden.</div>';
+  };
+  modal(`<h2>${ic('clip')} Aufgabe anhängen<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="search" style="margin:16px 0 12px;width:100%">${ic('search')}<input class="input" id="pickQ" placeholder="Aufgabe suchen …"></div>
+    <div class="pick-list" id="pickList">${rows('')}</div>
+    <div class="actions" style="margin-top:14px"><span class="hint" id="pickInfo"></span><span class="spacer"></span><button class="btn" data-cancel>Abbrechen</button><button class="btn primary" id="pickOk">${ic('check')} Anhängen</button></div>`,
+  (root, close) => {
+    const info = () => { $('#pickInfo', root).textContent = sel.size ? `${sel.size} ausgewählt` : `bis zu ${MAX_ATTACH} Aufgaben`; };
+    const bind = () => $$('[data-pick]', root).forEach((b) => b.onclick = () => {
+      const id = b.dataset.pick;
+      if (sel.has(id)) sel.delete(id); else { if (sel.size >= MAX_ATTACH) return toast(`Höchstens ${MAX_ATTACH} Aufgaben pro Nachricht`, 'alert'); sel.add(id); }
+      b.classList.toggle('on', sel.has(id)); info();
+    });
+    const q = $('#pickQ', root); setTimeout(() => q.focus(), 50);
+    q.oninput = () => { $('#pickList', root).innerHTML = rows(q.value); bind(); };
+    $('#pickOk', root).onclick = () => { close(); onDone([...sel]); };
+    bind(); info();
+  });
+}
+// Hinweise auf neue Nachrichten / Stand-Updates der anderen
+function notifyIncoming(d, beforeMsg, beforeNote) {
+  const viewing = (ch) => document.visibilityState === 'visible' && state.view === 'workspace' && state.tab === 'chat' && chatChannelOf() === ch;
+  for (const m of d.messages || []) {
+    if (beforeMsg.has(m.id) || m.author === state.me || now() - m.createdAt > 10 * 60 * 1000 || viewing(m.channel)) continue;
+    const where = m.channel === 'general' ? 'Team-Chat' : state.data.projects.find((p) => p.id === m.channel)?.name || 'Chat';
+    const body = m.text ? m.text.slice(0, 120) : `hat ${m.taskIds.length === 1 ? 'eine Aufgabe' : 'Aufgaben'} angehängt`;
+    toast(`${mentionsMe(m.text) ? '🔔 ' : ''}${m.author} (${where}): ${body}`, 'chat');
+    try { if (document.visibilityState !== 'visible') new Notification(`NAL – ${m.author}${mentionsMe(m.text) ? ' hat dich erwähnt' : ''}`, { body: `${where}: ${body}` }); } catch {}
+  }
+  for (const n of d.notes || []) {
+    if (beforeNote.has(n.id) || n.author === state.me || now() - n.createdAt > 10 * 60 * 1000) continue;
+    const t = d.tasks.find((x) => x.id === n.taskId);
+    if (t && (t.assignee === state.me || t.assignee === ALL || t.createdBy === state.me)) toast(`${n.author} – neuer Stand bei „${t.title}“: ${n.progress} %`, 'pulse');
+  }
+}
 
 
 // =====================================================================
@@ -953,9 +1178,9 @@ function openVaultModal(it = null) {
 // ---------- Modals ----------
 function modal(html, onMount, opts = {}) {
   const root = $('#modalRoot');
-  root.innerHTML = `<div class="modal-bg"><div class="glass modal">${html}</div></div>`;
+  root.innerHTML = `<div class="modal-bg"><div class="glass modal ${opts.cls || ''}">${html}</div></div>`;
   const bg = $('.modal-bg', root);
-  const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', esc_); opts.onClose?.(); };
+  const close = () => { root.innerHTML = ''; root.__refresh = null; document.removeEventListener('keydown', esc_); opts.onClose?.(); };
   // Versehentliches Schließen (Esc, Klick daneben, X) fragt nach, wenn etwas eingetippt wurde
   const tryClose = () => {
     if (!opts.isDirty?.()) return close();
@@ -1048,17 +1273,40 @@ function openEventModal(ev = null, preset = {}) {
 function openTaskModal(task = null, preset = {}) {
   const isNew = !task;
   const t = task ? { ...task } : { title: '', description: '', assignee: preset.assignee || PEOPLE_FN().find((p) => p !== state.me) || state.me, status: preset.status || 'todo',
-    priority: 'mid', due: preset.due || '', category: '' };
+    priority: 'mid', due: preset.due || '', category: '', progress: 0 };
+  t.progress = Math.max(0, Math.min(100, Number(t.progress) || 0));
   if (task && isNewForMe(task)) { markSeen(task); persist(); }
   const dKey = draftKey(task?.id);
   const draft = readDraft(dKey);
   const restored = !!(draft && (isNew || draft.ts > (task.updatedAt || 0)) && (draft.title || draft.description));
   if (restored) Object.assign(t, draft.vals || {}, { title: draft.title, description: draft.description });
-  const initial = JSON.stringify([t.title, t.description, t.assignee, t.priority, t.status, t.due, t.category]);
+  const sig = (x) => JSON.stringify([x.title, x.description, x.assignee, x.priority, x.status, x.due, x.category, Number(x.progress) || 0]);
+  const base = { ...t };              // gespeicherter Stand – Stand-Updates gelten sofort als gespeichert
+  let initial = sig(base);
+  const pendingFiles = [];            // neue Aufgabe: Dateien werden nach dem Anlegen hochgeladen
+  const canFiles = !!api.uploadFile;
   const segBtns = (name, opts, val) => opts.map(([k, l]) => `<button type="button" class="${val === k ? 'on' : ''}" data-${name}="${esc(k)}">${l}</button>`).join('');
+  const side = `
+    <section class="tm-sec"><h4>${ic('pulse')} Stand</h4>
+      <div class="prog-row"><input type="range" id="tProg" min="0" max="100" step="5" value="${t.status === 'done' ? 100 : t.progress}"><b id="tProgVal">${t.status === 'done' ? 100 : t.progress} %</b></div>
+      ${isNew ? '<p class="hint">Nach dem Anlegen könnt ihr hier Stand-Updates schreiben.</p>' : `
+      <textarea class="input" id="noteText" maxlength="2000" placeholder="Wie ist der Stand gerade? z. B. „Steuerung läuft, Kollision fehlt noch“"></textarea>
+      <button type="button" class="btn" id="notePost">${ic('pulse')} Stand-Update posten</button>
+      <div class="notes" id="notesList"></div>`}
+    </section>
+    <section class="tm-sec"><h4>${ic('clip')} Dateien <span class="count" id="fileCount"></span></h4>
+      ${canFiles ? `<label class="drop" id="fileDrop">${ic('upload')}<span><b>Dateien hierher ziehen</b> oder tippen zum Auswählen</span><small>max. 25 MB pro Datei · nur fürs Team sichtbar</small>
+        <input type="file" id="fileInput" multiple hidden></label>` : '<p class="hint">Dateien anhängen geht in der Web-Version (glitchworks.de/dashboard).</p>'}
+      <div class="files" id="filesList"></div>
+    </section>
+    ${isNew ? '' : `<section class="tm-sec"><h4>${ic('chat')} Im Chat</h4>
+      <div class="about" id="aboutList"></div>
+      <button type="button" class="btn" id="askChat">${ic('chat')} Im Chat dazu fragen</button>
+    </section>`}`;
   modal(`
     <h2>${isNew ? 'Neue Aufgabe' : 'Aufgabe bearbeiten'}<button class="icon-btn" data-close>${ic('x')}</button></h2>
-    <div class="form">
+    <div class="task-modal">
+    <div class="form tm-main">
       <div class="field"><label>Titel</label><input class="input" id="tTitle" placeholder="Was ist zu tun?" value="${esc(t.title)}"></div>
       <div class="field"><label>Worum geht es?</label><textarea class="input" id="tDesc" placeholder="Details, Links, Hinweise …">${esc(t.description)}</textarea></div>
       <div class="field"><label>Zuweisen an</label><div class="seg" id="segA" style="flex-wrap:wrap">${segBtns('a', [...PEOPLE_FN().concat(t.assignee && t.assignee !== ALL && !member(t.assignee) ? [t.assignee] : []).map((p) => [p, av(p) + ' ' + esc(p)]), [ALL, av(ALL) + ' Alle']], t.assignee)}</div></div>
@@ -1076,41 +1324,169 @@ function openTaskModal(task = null, preset = {}) {
         <button class="btn" data-cancel>Abbrechen</button>
         <button class="btn primary" id="tSave">${ic('check')} ${isNew ? 'Aufgabe anlegen' : 'Speichern'}</button>
       </div>
+    </div>
+    <aside class="tm-side">${side}</aside>
     </div>`, (root, close) => {
-    const pick = (sel, attr, key) => $$(`${sel} button`, root).forEach((b) => b.onclick = () => { t[key] = b.dataset[attr]; $$(`${sel} button`, root).forEach((x) => x.classList.toggle('on', x === b)); });
+    const prog = $('#tProg', root), progVal = $('#tProgVal', root);
+    const setProg = (v) => { prog.value = v; progVal.textContent = `${v} %`; };
+    const pick = (sel, attr, key) => $$(`${sel} button`, root).forEach((b) => b.onclick = () => {
+      t[key] = b.dataset[attr]; $$(`${sel} button`, root).forEach((x) => x.classList.toggle('on', x === b));
+      if (key === 'status' && t.status === 'done') setProg(100);
+    });
     pick('#segA', 'a', 'assignee'); pick('#segP', 'p', 'priority'); pick('#segS', 's', 'status');
-    const title = $('#tTitle', root); setTimeout(() => title.focus(), 50);
+    const setStatus = (st) => { t.status = st; $$('#segS button', root).forEach((x) => x.classList.toggle('on', x.dataset.s === st)); };
+    prog.oninput = () => {
+      progVal.textContent = `${prog.value} %`;
+      if (Number(prog.value) < 100 && t.status === 'done') setStatus('doing');
+      if (Number(prog.value) > 0 && t.status === 'todo') setStatus('doing');
+    };
+    const title = $('#tTitle', root); if (isNew) setTimeout(() => title.focus(), 50);
     if (restored) toast('Nicht gespeicherter Entwurf wiederhergestellt', 'bolt');
     const current = () => ({ title: title.value, description: $('#tDesc', root).value,
-      vals: { assignee: t.assignee, priority: t.priority, status: t.status, due: $('#tDue', root).value, category: $('#tCat', root).value } });
+      vals: { assignee: t.assignee, priority: t.priority, status: t.status, due: $('#tDue', root).value, category: $('#tCat', root).value, progress: Number(prog.value) } });
     let draftTimer = null;
     const saveDraft = () => { clearTimeout(draftTimer); draftTimer = setTimeout(() => { if (title.isConnected) writeDraft(dKey, { ...current(), ts: now() }); }, 250); };
-    const box = $('.modal', root); box.addEventListener('input', saveDraft); box.addEventListener('click', saveDraft);
-    root.__dirty = () => { const c = current(); return JSON.stringify([c.title, c.description, c.vals.assignee, c.vals.priority, c.vals.status, c.vals.due, c.vals.category]) !== initial || restored; };
-    const save = () => {
-      const tt = title.value.trim(); if (!tt) { title.focus(); title.style.borderColor = 'var(--bad)'; return; }
-      const vals = { title: tt, description: $('#tDesc', root).value.trim(), assignee: t.assignee, priority: t.priority, status: t.status, due: $('#tDue', root).value, category: $('#tCat', root).value };
+    const form = $('.tm-main', root); form.addEventListener('input', saveDraft); form.addEventListener('click', saveDraft); prog.addEventListener('input', saveDraft);
+    root.__dirty = () => { const c = current(); return sig({ title: c.title, description: c.description, ...c.vals }) !== initial || restored || pendingFiles.length > 0; };
+
+    // --- Stand-Updates, Dateien, Chat-Bezüge (werden auch live aktualisiert) ---
+    const liveId = () => task?.id || t.id;
+    const drawNotes = () => {
+      const el = $('#notesList', root); if (!el) return;
+      const list = notesOf(liveId());
+      el.innerHTML = list.length ? list.map((n) => `<div class="note"><div class="note-h">${av(n.author)}<b>${esc(n.author)}</b><span class="chip prog sm"><i style="width:${n.progress}%"></i><em>${n.progress} %</em></span><span class="note-t" title="${esc(new Date(n.createdAt).toLocaleString('de-DE'))}">${ago(n.createdAt)}</span>
+        ${n.author === state.me ? `<button type="button" class="icon-btn sm" data-delnote="${n.id}" title="Löschen">${ic('trash')}</button>` : ''}</div>
+        ${n.text ? `<div class="note-text">${fmtMsg(n.text)}</div>` : ''}</div>`).join('') : '<p class="hint">Noch keine Stand-Updates.</p>';
+      $$('[data-delnote]', el).forEach((b) => b.onclick = () => {
+        if (!b.dataset.sure) { b.dataset.sure = 1; b.classList.add('danger-on'); b.title = 'Nochmal tippen zum Löschen'; return; }
+        state.data.deleted[b.dataset.delnote] = now(); state.data.notes = state.data.notes.filter((x) => x.id !== b.dataset.delnote); persist(); drawNotes();
+      });
+    };
+    const fileRow = (f, pending) => `<div class="file ${pending ? 'pending' : ''}" ${pending ? '' : `data-file="${f.id}"`}>
+      <span class="file-ic">${/^image\//.test(f.type || '') && !pending ? `<img alt="" data-thumb="${f.id}">` : ic('file')}</span>
+      <button type="button" class="file-main" ${pending ? 'disabled' : `data-openfile="${f.id}"`}><b>${esc(f.name)}</b><span>${fmtSize(f.size)} · ${pending ? (pending === 'up' ? 'wird hochgeladen …' : 'wird beim Anlegen hochgeladen') : `${esc(f.author)} · ${ago(f.createdAt)}`}</span></button>
+      ${pending ? (pending === 'up' ? '<span class="spin"></span>' : `<button type="button" class="icon-btn sm" data-unpend="${f.id}" title="Entfernen">${ic('x')}</button>`)
+        : `<button type="button" class="icon-btn sm" data-dlfile="${f.id}" title="Herunterladen">${ic('download')}</button><button type="button" class="icon-btn sm" data-delfile="${f.id}" title="Löschen">${ic('trash')}</button>`}
+    </div>`;
+    const uploading = new Map();
+    let filesSig = '';
+    const drawFiles = () => {
+      const el = $('#filesList', root); if (!el) return;
+      const list = isNew ? [] : filesOf(liveId());
+      filesSig = list.map((f) => f.id).join(',');
+      el.innerHTML = [...pendingFiles.map((x) => fileRow(x, 'later')), ...[...uploading.values()].map((x) => fileRow(x, 'up')), ...list.map((f) => fileRow(f))].join('');
+      $('#fileCount', root).textContent = list.length || '';
+      $$('[data-unpend]', el).forEach((b) => b.onclick = () => { const i = pendingFiles.findIndex((x) => x.id === b.dataset.unpend); if (i >= 0) pendingFiles.splice(i, 1); drawFiles(); });
+      const fOf = (id) => (state.data.files || []).find((x) => x.id === id);
+      const openFile = async (f, download) => {
+        const w = window.open('', '_blank');   // sofort öffnen, sonst blockt der Browser das Fenster
+        try { const url = await api.fileUrl(f.path, download ? f.name : undefined); if (w) { w.opener = null; w.location.href = url; } else location.href = url; }
+        catch (e) { if (w) w.close(); toast('Datei konnte nicht geöffnet werden: ' + e.message, 'alert'); }
+      };
+      $$('[data-openfile]', el).forEach((b) => b.onclick = () => { const f = fOf(b.dataset.openfile); if (f) openFile(f, false); });
+      $$('[data-dlfile]', el).forEach((b) => b.onclick = () => { const f = fOf(b.dataset.dlfile); if (f) openFile(f, true); });
+      $$('[data-delfile]', el).forEach((b) => b.onclick = () => {
+        if (!b.dataset.sure) { b.dataset.sure = 1; b.classList.add('danger-on'); b.title = 'Nochmal tippen zum Löschen'; toast('Nochmal auf den Papierkorb tippen, um die Datei zu löschen', 'alert'); return; }
+        const f = fOf(b.dataset.delfile); if (!f) return;
+        state.data.deleted[f.id] = now(); state.data.files = state.data.files.filter((x) => x.id !== f.id); persist(); drawFiles();
+        api.removeFiles([f.path]).catch(() => {}); toast('Datei gelöscht', 'trash');
+      });
+      $$('[data-thumb]', el).forEach(async (img) => { const f = fOf(img.dataset.thumb); if (!f) return; try { img.src = await api.fileUrl(f.path); } catch {} });
+    };
+    const uploadFor = async (taskId, files) => {
+      for (const file of files) {
+        const tmp = { id: 'up-' + uid(), name: file.name, size: file.size, type: file.type };
+        uploading.set(tmp.id, tmp); drawFiles();
+        try {
+          const { id, path } = await api.uploadFile(file, taskId);
+          const rec = { id, taskId, name: file.name.slice(0, 200), size: file.size, type: file.type || '', path, author: state.me, createdAt: now() };
+          touch(rec); state.data.files.push(rec); persist();
+        } catch (e) { toast(e.message || 'Hochladen fehlgeschlagen', 'alert'); }
+        uploading.delete(tmp.id); if (root.isConnected) drawFiles();
+      }
+    };
+    const addFiles = (fl) => {
+      const files = [...fl].filter((f) => { if (f.size > FILE_MAX) { toast(`„${f.name}“ ist größer als 25 MB`, 'alert'); return false; } if (!f.size) { toast(`„${f.name}“ ist leer`, 'alert'); return false; } return true; });
+      if (!files.length) return;
+      if (isNew) { files.forEach((f) => pendingFiles.push({ id: 'p-' + uid(), name: f.name, size: f.size, type: f.type, file: f })); drawFiles(); return; }
+      uploadFor(task.id, files);
+    };
+    const drop = $('#fileDrop', root);
+    if (drop) {
+      $('#fileInput', root).onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+      drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+      drop.ondragleave = () => drop.classList.remove('over');
+      drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+    }
+    const drawAbout = () => {
+      const el = $('#aboutList', root); if (!el) return;
+      const list = msgsAbout(task.id).slice(0, 4);
+      el.innerHTML = list.length ? list.map((m) => `<div class="about-row">${av(m.author)}<div><b>${esc(m.author)}</b><span>${ago(m.createdAt)} · ${m.channel === 'general' ? 'Ganzes Team' : 'Projekt-Chat'}</span>${m.text ? `<p>${fmtMsg(m.text.length > 160 ? m.text.slice(0, 160) + ' …' : m.text)}</p>` : ''}</div></div>`).join('')
+        : '<p class="hint">Noch nicht im Chat besprochen.</p>';
+    };
+    drawNotes(); drawFiles(); drawAbout();
+    $('#modalRoot').__refresh = () => { if (!root.isConnected || !$('.task-modal', root)) return; drawNotes(); if (!uploading.size && !isNew && filesOf(liveId()).map((f) => f.id).join(',') !== filesSig) drawFiles(); drawAbout(); };
+
+    if (!isNew) $('#notePost', root).onclick = () => {
+      const text = $('#noteText', root).value.trim(), pr = Number(prog.value);
+      const cur = taskById(task.id);
+      if (!cur) return toast('Diese Aufgabe wurde inzwischen gelöscht', 'alert');
+      if (!text && pr === progOf(cur)) { $('#noteText', root).focus(); return toast('Schreib kurz, wie der Stand ist – oder ändere den Fortschritt', 'alert'); }
+      const n = { id: uid(), taskId: task.id, author: state.me, text: text.slice(0, 2000), progress: pr, createdAt: now() };
+      touch(n); state.data.notes.push(n);
+      cur.progress = pr;
+      if (pr === 100 && cur.status !== 'done') { cur.status = 'done'; cur.doneAt = now(); }
+      else if (pr < 100 && cur.status === 'done') { cur.status = 'doing'; cur.doneAt = null; }
+      else if (pr > 0 && cur.status === 'todo') cur.status = 'doing';
+      touch(cur); setStatus(cur.status); t.progress = pr;
+      base.progress = pr; base.status = cur.status; initial = sig({ ...base, title: base.title, description: base.description });
+      task = { ...cur };   // weitere Bearbeitung baut auf dem neuen Stand auf
+      $('#noteText', root).value = ''; persist(); drawNotes(); toast('Stand-Update gepostet', 'pulse');
+    };
+
+    const save = (after) => {
+      const tt = title.value.trim(); if (!tt) { title.focus(); title.style.borderColor = 'var(--bad)'; return false; }
+      const vals = { title: tt, description: $('#tDesc', root).value.trim(), assignee: t.assignee, priority: t.priority, status: t.status, due: $('#tDue', root).value, category: $('#tCat', root).value,
+        progress: t.status === 'done' ? 100 : Number(prog.value) };
+      let id;
       if (isNew) {
         const n = { id: uid(), projectId: state.projectId, createdBy: state.me, createdAt: now(), seenBy: { [state.me]: now() }, ...vals, doneAt: vals.status === 'done' ? now() : null };
-        touch(n); state.data.tasks.push(n);
+        touch(n); state.data.tasks.push(n); id = n.id;
         toast(vals.assignee === state.me ? 'Aufgabe angelegt' : `Aufgabe an ${vals.assignee} vergeben`);
+        if (pendingFiles.length) { const files = pendingFiles.map((x) => x.file); toast(`${files.length} ${files.length === 1 ? 'Datei wird' : 'Dateien werden'} hochgeladen …`, 'upload'); uploadFor(n.id, files).then(() => { toast('Dateien angehängt', 'clip'); safeRender(); }); }
       } else {
         // Immer auf den AKTUELLEN Datenstand schreiben (der Sync kann ihn inzwischen ersetzt haben)
-        let cur = state.data.tasks.find((x) => x.id === task.id);
+        let cur = taskById(task.id);
         if (!cur) { cur = { ...task }; state.data.tasks.push(cur); }   // wurde woanders gelöscht -> wiederherstellen
         const wasDone = cur.status === 'done'; Object.assign(cur, vals);
         if (!wasDone && cur.status === 'done') cur.doneAt = now(); if (cur.status !== 'done') cur.doneAt = null;
-        touch(cur); toast('Gespeichert');
+        touch(cur); id = cur.id; if (!after) toast('Gespeichert');
       }
       clearTimeout(draftTimer); dropDraft(dKey);
-      close(); persist(); render();
+      close(); persist(); render(); after?.(id);
+      return true;
     };
-    $('#tSave', root).onclick = save;
-    box.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.target.tagName === 'INPUT')) save(); };
-    if (!isNew) $('#tDel', root).onclick = () => { close(); confirmModal('Aufgabe löschen?', `„${esc(task.title)}“ wird für euch beide entfernt.`, () => {
-      state.data.deleted[task.id] = now(); state.data.tasks = state.data.tasks.filter((x) => x.id !== task.id); dropDraft(dKey); persist(); render(); toast('Aufgabe gelöscht', 'trash');
+    $('#tSave', root).onclick = () => save();
+    form.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.target.tagName === 'INPUT')) save(); };
+    if (!isNew) $('#askChat', root).onclick = () => {
+      const go = (id) => {
+        const cur = taskById(id); if (!cur) return;
+        state.projectId = cur.projectId; state.view = 'workspace'; state.tab = 'chat'; state.chatChannel = 'project';
+        const ch = cur.projectId, list = state.chatAttach[ch] || [];
+        if (!list.includes(id)) state.chatAttach[ch] = [...list, id].slice(-MAX_ATTACH);
+        state.chatAtBottom = true; state.focusChat = true; render();
+      };
+      if (root.__dirty()) save(go); else { close(); go(task.id); }
+    };
+    if (!isNew) $('#tDel', root).onclick = () => { close(); confirmModal('Aufgabe löschen?', `„${esc(task.title)}“ wird für alle im Team entfernt – samt Stand-Updates und Dateien.`, () => {
+      const ts = now(), files = filesOf(task.id);
+      state.data.deleted[task.id] = ts; state.data.tasks = state.data.tasks.filter((x) => x.id !== task.id);
+      notesOf(task.id).forEach((n) => { state.data.deleted[n.id] = ts; }); state.data.notes = state.data.notes.filter((n) => n.taskId !== task.id);
+      files.forEach((f) => { state.data.deleted[f.id] = ts; }); state.data.files = state.data.files.filter((f) => f.taskId !== task.id);
+      if (files.length) api.removeFiles?.(files.map((f) => f.path)).catch(() => {});
+      dropDraft(dKey); persist(); render(); toast('Aufgabe gelöscht', 'trash');
     }); };
-  }, { isDirty: () => !!$('#modalRoot').__dirty?.(), onDiscard: () => dropDraft(draftKey(task?.id)), onClose: () => { $('#modalRoot').__dirty = null; } });
+  }, { cls: 'wide', isDirty: () => !!$('#modalRoot').__dirty?.(), onDiscard: () => dropDraft(draftKey(task?.id)), onClose: () => { $('#modalRoot').__dirty = null; } });
 }
 
 function openProjectModal() {

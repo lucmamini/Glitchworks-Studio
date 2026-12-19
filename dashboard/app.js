@@ -109,7 +109,14 @@ const ago = (ts) => {
 const initials = (p) => (p === ALL ? '∗' : esc(String(p || '?').trim().slice(0, 1).toUpperCase()));
 const grad = (p) => { if (p === ALL) return 'linear-gradient(135deg,#3a7bff,#a98bff,#ff4f9a)'; const m = member(p); return m ? `linear-gradient(135deg,${m.c1},${m.c2})` : 'linear-gradient(135deg,#6b7a90,#3f4a5c)'; };
 const pcolor = (p) => (p === ALL ? '#a98bff' : member(p)?.c1 || '#8b97a8');
-const av = (p, cls = '') => `<span class="av ${cls}" style="background:${grad(p)}" title="${esc(p === ALL ? 'Alle' : p)}">${initials(p)}</span>`;
+// Profilbild nur anzeigen, wenn es wirklich ein Bild ist (einmal prüfen, dann merken)
+const okAvatars = new Set();
+const avatarOf = (p) => { const a = p !== ALL && member(p)?.avatar; if (typeof a !== 'string' || !a) return '';
+  if (okAvatars.has(a)) return a; if (a.length < 400000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(a)) { okAvatars.add(a); return a; } return ''; };
+const av = (p, cls = '') => { const img = avatarOf(p);
+  return img ? `<span class="av has-img ${cls}" title="${esc(p)}"><img src="${img}" alt="" draggable="false"></span>`
+    : `<span class="av ${cls}" style="background:${grad(p)}" title="${esc(p === ALL ? 'Alle' : p)}">${initials(p)}</span>`; };
+const roleOf = (p) => member(p)?.role || '';
 const genitive = (n) => (/[sxzß]$/i.test(n) ? `${n}’` : `${n}s`);
 
 // ---------- Zustand ----------
@@ -117,7 +124,7 @@ const state = {
   me: null, settings: {}, data: null,
   view: 'projects', projectId: null, tab: 'overview',
   boardFilter: 'all', search: '', calMonth: null,
-  chatChannel: 'project', chatDraft: {}, chatAttach: {}, chatAtBottom: true,
+  chatChannel: 'project', chatDraft: {}, chatAttach: {}, chatFiles: {}, chatAtBottom: true,
 };
 
 function seed() {
@@ -233,7 +240,9 @@ function matchSearch(t) {
   return [t.title, t.description, t.category, t.assignee].join(' ').toLowerCase().includes(q);
 }
 // ---------- Chat, Stand-Updates, Dateien ----------
-const MSG_MAX = 4000, MAX_ATTACH = 5, FILE_MAX = 25 * 1024 * 1024;
+const MSG_MAX = 4000, MAX_ATTACH = 5, MAX_FILES = 10, FILE_MAX = 25 * 1024 * 1024;
+const isImg = (f) => /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i.test(f.type || '');
+const isVid = (f) => /^video\//i.test(f.type || '');
 const chatChannelOf = () => (state.chatChannel === 'general' ? 'general' : state.projectId);
 const msgsOf = (ch) => (state.data.messages || []).filter((m) => m.channel === ch).sort((a, b) => a.createdAt - b.createdAt);
 const notesOf = (tid) => (state.data.notes || []).filter((n) => n.taskId === tid).sort((a, b) => b.createdAt - a.createdAt);
@@ -349,7 +358,7 @@ function viewProjects() {
   }).join('');
   return `<div class="projects-screen">
     <div class="ps-head"><div>
-      <div class="hello">${av(state.me)} ${greet}, ${state.me}</div>
+      <div class="hello"><button type="button" class="hello-me" id="openProfile2" title="Mein Profil bearbeiten">${av(state.me)}<span>${greet}, ${esc(state.me)}</span><span class="hello-edit">${ic('user')} Profil</span></button></div>
       <h1>Welches <em>Projekt</em> heute?</h1></div>
       <div class="row-btns">${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
         <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
@@ -372,6 +381,7 @@ function bindProjects() {
     state.view = 'workspace'; state.tab = 'chat'; state.chatChannel = 'general'; state.search = ''; render();
   };
   $('#newProj').onclick = () => openProjectModal();
+  $('#openProfile2').onclick = openProfileModal;
   if ($('#switchUser')) $('#switchUser').onclick = switchUser;
   $('#openSettings').onclick = () => { state.view = 'appsettings'; render(); };
   $('#openVault').onclick = () => { state.view = 'vault'; render(); };
@@ -408,7 +418,7 @@ function viewWorkspace() {
       <nav class="nav">${PEOPLE_FN().map((x) => `<button data-person="${esc(x)}">${av(x)} ${esc(x)}<span class="count">${forPerson(ts, x).filter((t) => t.status !== 'done').length}</span></button>`).join('')}</nav>
       <div class="sb-foot">
         <button class="btn ghost" id="backProj">${ic('grid')} Alle Projekte</button>
-        <div class="me">${av(state.me, 'lg')}<div><b>${state.me}</b><span>angemeldet</span></div><button class="icon-btn" id="switchUser" style="margin-left:auto" title="Benutzer wechseln">${ic('swap')}</button></div>
+        <div class="me"><button type="button" class="me-btn" id="openProfile" title="Mein Profil bearbeiten">${av(state.me, 'lg')}<div><b>${esc(state.me)}</b><span>${esc(roleOf(state.me) || 'Profil bearbeiten')}</span></div></button><button class="icon-btn" id="switchUser" style="margin-left:auto" title="Benutzer wechseln">${ic('swap')}</button></div>
       </div>
     </aside>
     <section class="content">
@@ -576,17 +586,17 @@ function appPanels(cls = 'settings-col') {
       </div>`}
       <div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Benutzer</h3></div>
         <p class="hint">${api.isWeb ? 'Du bist im Team (wird über deine Login-E-Mail erkannt):' : 'An diesem PC angemeldet als:'}</p>
-        ${api.isWeb ? `<div class="team-row">${av(state.me)}<b>${esc(state.me || '–')}</b><span class="meta">${esc(api.user?.email || '')}</span><span class="chip" style="margin-left:auto">Du</span></div>`
+        ${api.isWeb ? `<div class="team-row">${av(state.me, 'lg')}<div><b>${esc(state.me || '–')}</b><div class="meta">${esc(roleOf(state.me) || api.user?.email || '')}</div></div><button class="btn" id="openProfile3" style="margin-left:auto">${ic('user')} Profil bearbeiten</button></div>`
           : `<div class="seg">${PEOPLE_FN().map((x) => `<button class="${state.me === x ? 'on' : ''}" data-me="${esc(x)}">${av(x)} ${esc(x)}</button>`).join('')}</div>`}
       </div>
       <div class="glass panel"><div class="panel-h" style="padding:0">${ic('user')}<h3>Team</h3><span class="meta">${team().length} Mitglieder</span></div>
-        <div class="team-list">${team().map((m) => `<div class="team-row">${av(m.name)}<b>${esc(m.name)}</b>
+        <div class="team-list">${team().map((m) => `<div class="team-row">${av(m.name)}<b>${esc(m.name)}</b>${m.role ? `<span class="meta">${esc(m.role)}</span>` : ''}
           ${api.isWeb ? `<span class="meta">${esc(m.email || 'noch keine Login-E-Mail')}</span>` : ''}
           <span class="meta">${state.data.tasks.filter((t) => t.assignee === m.name && t.status !== 'done').length} offen</span>
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.2.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.3.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -611,6 +621,7 @@ function bindAppSettings() {
     (root, close) => { $('#cpForm', root).onsubmit = async (e) => { e.preventDefault(); const a = $('#cp1', root).value, b = $('#cp2', root).value;
       if (a.length < 10) return ($('#cpMsg', root).textContent = 'Mindestens 10 Zeichen.'); if (a !== b) return ($('#cpMsg', root).textContent = 'Stimmen nicht überein.');
       try { await api.changePassword(a); close(); toast('Passwort geändert'); } catch (ex) { $('#cpMsg', root).textContent = ex.message; } }; });
+  if ($('#openProfile3')) $('#openProfile3').onclick = openProfileModal;
   if (!api.isWeb) $$('[data-mail]').forEach((inp) => inp.onchange = () => { const m = team().find((x) => x.id === inp.dataset.mail); if (!m) return; m.email = inp.value.trim().toLowerCase(); touch(m); persist(); toast('E-Mail gespeichert'); });
   if ($('#chooseFolder')) $('#chooseFolder').onclick = async () => {
     if (!api.isDesktop) return toast('Nur in der Desktop-App verfügbar', 'alert');
@@ -646,6 +657,7 @@ function bindWorkspace() {
   $$('[data-person]').forEach((b) => b.onclick = () => { state.tab = 'board'; state.boardFilter = b.dataset.person; render(); });
   $('#backProj').onclick = () => { state.view = 'projects'; render(); };
   $('#switchUser').onclick = switchUser;
+  $('#openProfile').onclick = openProfileModal;
   const nt = $('#newTask'); if (nt) nt.onclick = () => openTaskModal();
   const se = $('#search');
   if (se) se.oninput = (e) => { state.search = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#search'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -748,28 +760,134 @@ function taskRef(id, opts = {}) {
     ${opts.remove ? `<span class="icon-btn sm" data-unattach="${t.id}" title="Entfernen">${ic('x')}</span>` : ic('arrow', 'icon tref-go')}
   </button>`;
 }
-function chatListHtml(ch) {
-  const list = msgsOf(ch);
-  if (!list.length) return `<div class="chat-empty">${ic('chat')}<b>Noch keine Nachrichten</b><span>Schreib die erste – z. B. eine Frage oder ein Problem. Mit ${ic('clip')} hängst du eine Aufgabe an.</span></div>`;
-  let out = '', prev = null, prevDay = '';
+// Bilder/Videos/Dateien einer Nachricht. Die Adressen holt hydrateMedia() nachträglich (private, zeitlich begrenzte Links).
+function msgMediaHtml(m) {
+  const fs = (m.files || []).filter((f) => f && f.path);
+  if (!fs.length) return '';
+  const media = fs.filter((f) => isImg(f) || isVid(f)), other = fs.filter((f) => !isImg(f) && !isVid(f));
+  return `${media.length ? `<div class="msg-media n${Math.min(media.length, 4)}">${media.map((f) => isImg(f)
+      ? `<button type="button" class="mm-img" data-lightbox="${esc(m.id)}:${esc(f.id)}" title="${esc(f.name)}"><img alt="${esc(f.name)}" data-media="${esc(f.path)}"></button>`
+      : `<div class="mm-vid"><video controls playsinline preload="metadata" data-media="${esc(f.path)}" data-name="${esc(f.name)}" data-frag="#t=0.1"></video></div>`).join('')}</div>` : ''}
+    ${other.map((f) => `<button type="button" class="mm-file" data-dlmsgfile="${esc(m.id)}:${esc(f.id)}">${ic('file')}<span><b>${esc(f.name)}</b><small>${fmtSize(f.size || 0)}</small></span>${ic('download')}</button>`).join('')}`;
+}
+function chatBlocks(ch) {
+  const list = msgsOf(ch), out = [];
+  let prev = null, prevDay = '';
   for (const m of list) {
     const day = new Date(m.createdAt).toDateString();
-    if (day !== prevDay) { out += `<div class="day-sep"><span>${dayLabel(m.createdAt)}</span></div>`; prev = null; prevDay = day; }
+    if (day !== prevDay) { out.push({ key: 'day:' + day, html: `<div class="day-sep" data-key="day:${esc(day)}"><span>${dayLabel(m.createdAt)}</span></div>` }); prev = null; prevDay = day; }
     const mine = m.author === state.me, cont = prev && prev.author === m.author && m.createdAt - prev.createdAt < 5 * 60 * 1000;
-    out += `<div class="msg ${mine ? 'mine' : ''} ${cont ? 'cont' : ''} ${!mine && mentionsMe(m.text) ? 'ping' : ''}" data-msg="${m.id}">
+    out.push({ key: 'msg:' + m.id, html: `<div class="msg ${mine ? 'mine' : ''} ${cont ? 'cont' : ''} ${!mine && mentionsMe(m.text) ? 'ping' : ''}" data-msg="${m.id}" data-key="msg:${esc(m.id)}">
       ${mine ? '' : cont ? '<span class="av-sp"></span>' : av(m.author)}
       <div class="msg-col">
         ${cont ? '' : `<div class="msg-meta"><b>${esc(mine ? 'Du' : m.author)}</b><span>${fmtTime(m.createdAt)}</span></div>`}
         <div class="bubble" title="${esc(new Date(m.createdAt).toLocaleString('de-DE'))}">
+          ${msgMediaHtml(m)}
           ${m.text ? `<div class="msg-text">${fmtMsg(m.text)}</div>` : ''}
           ${(m.taskIds || []).length ? `<div class="msg-refs">${m.taskIds.map((id) => taskRef(id)).join('')}</div>` : ''}
         </div>
       </div>
       ${mine ? `<button class="icon-btn sm msg-del" data-delmsg="${m.id}" title="Nachricht löschen">${ic('trash')}</button>` : ''}
-    </div>`;
+    </div>` });
     prev = m;
   }
   return out;
+}
+const CHAT_EMPTY = () => `<div class="chat-empty">${ic('chat')}<b>Noch keine Nachrichten</b><span>Schreib die erste – z. B. eine Frage oder ein Problem. Mit ${ic('clip')} hängst du eine Aufgabe an, mit ${ic('image')} Bilder, Videos oder Dateien.</span></div>`;
+function chatListHtml(ch) { const b = chatBlocks(ch); return b.length ? b.map((x) => x.html).join('') : CHAT_EMPTY(); }
+// Liste aktualisieren, ohne unveränderte Nachrichten neu zu bauen (laufende Videos / geladene Bilder bleiben)
+function patchChatList(el, ch) {
+  const blocks = chatBlocks(ch);
+  if (!blocks.length) { el.innerHTML = CHAT_EMPTY(); return; }
+  if (el.querySelector('.chat-empty')) el.innerHTML = '';
+  const old = new Map([...el.children].filter((c) => c.dataset.key).map((c) => [c.dataset.key, c]));
+  const tpl = document.createElement('template');
+  const frag = document.createDocumentFragment();
+  for (const b of blocks) {
+    const ex = old.get(b.key);
+    if (ex && ex.__html === b.html) { frag.appendChild(ex); continue; }
+    tpl.innerHTML = b.html.trim(); const node = tpl.content.firstElementChild; node.__html = b.html; frag.appendChild(node);
+  }
+  el.replaceChildren(frag);
+}
+// Private Medien-Links (1 Std. gültig) zwischenspeichern
+const mediaCache = new Map();
+async function mediaUrl(path) {
+  const c = mediaCache.get(path);
+  if (c && c.exp > now()) return c.url;
+  const url = await api.fileUrl(path, undefined, 3600);
+  mediaCache.set(path, { url, exp: now() + 50 * 60 * 1000 });
+  return url;
+}
+function hydrateMedia(scope) {
+  if (!api.fileUrl) return;
+  $$('[data-media]', scope).forEach(async (el) => {
+    if (el.dataset.loaded) return; el.dataset.loaded = '1';
+    try {
+      const url = await mediaUrl(el.dataset.media);
+      if (el.tagName === 'VIDEO') {
+        // Manche Formate (z. B. iPhone-HEVC in Chrome) kann der Browser nicht abspielen -> Download anbieten
+        el.onerror = () => { const w = el.closest('.mm-vid'); if (!w || w.querySelector('.mm-nocodec')) return; w.classList.add('nocodec');
+          w.insertAdjacentHTML('beforeend', `<button type="button" class="mm-nocodec">${ic('download')} Video herunterladen – dein Browser kann es hier nicht abspielen</button>`);
+          w.querySelector('.mm-nocodec').onclick = () => downloadFile({ path: el.dataset.media, name: el.dataset.name || 'video' }); };
+        el.src = /^https?:/.test(url) ? url + (el.dataset.frag || '') : url;   // #t=0.1 zeigt auf dem iPhone das erste Bild als Vorschau
+      } else el.src = url;
+      if (el.tagName === 'IMG') el.onload = () => { if (state.chatAtBottom) scrollChat(true); };
+    } catch { el.dataset.loaded = ''; el.closest('.mm-img, .mm-vid')?.classList.add('broken'); }
+  });
+}
+function findMsgFile(key) { const [mid, fid] = key.split(':'); const m = (state.data.messages || []).find((x) => x.id === mid); return m ? { m, f: (m.files || []).find((x) => x.id === fid) } : {}; }
+function openLightbox(key) {
+  const { m, f } = findMsgFile(key); if (!f) return;
+  const imgs = (m.files || []).filter(isImg); let i = Math.max(0, imgs.findIndex((x) => x.id === f.id));
+  modal(`<div class="lb-head"><b id="lbName"></b><span class="spacer"></span><button class="icon-btn" id="lbDl" title="Herunterladen">${ic('download')}</button><button class="icon-btn" data-close>${ic('x')}</button></div>
+    <div class="lb-body">${imgs.length > 1 ? `<button class="icon-btn lb-nav" id="lbPrev">${ic('left')}</button>` : ''}<img id="lbImg" alt="">${imgs.length > 1 ? `<button class="icon-btn lb-nav r" id="lbNext">${ic('left')}</button>` : ''}</div>`,
+  (root) => {
+    const show = async () => { const x = imgs[i]; $('#lbName', root).textContent = `${x.name} · ${fmtSize(x.size || 0)}`; try { $('#lbImg', root).src = await mediaUrl(x.path); } catch { toast('Bild konnte nicht geladen werden', 'alert'); } };
+    $('#lbDl', root).onclick = () => downloadFile(imgs[i]);
+    if ($('#lbPrev', root)) { $('#lbPrev', root).onclick = () => { i = (i - 1 + imgs.length) % imgs.length; show(); }; $('#lbNext', root).onclick = () => { i = (i + 1) % imgs.length; show(); }; }
+    $('.lb-body', root).onclick = (e) => { if (e.target.classList.contains('lb-body')) root.querySelector('[data-close]').click(); };
+    show();
+  }, { cls: 'lightbox' });
+}
+async function downloadFile(f) {
+  const w = window.open('', '_blank');   // sofort öffnen, sonst blockt der Browser das Fenster
+  try { const url = await api.fileUrl(f.path, f.name); if (w) { w.opener = null; w.location.href = url; } else location.href = url; }
+  catch (e) { if (w) w.close(); toast('Datei konnte nicht geladen werden: ' + e.message, 'alert'); }
+}
+// ---- Dateien zum Senden vorbereiten (werden sofort hochgeladen, die Nachricht geht erst raus, wenn alles da ist)
+function fileChips(ch) {
+  return (state.chatFiles[ch] || []).map((f) => `<div class="fchip ${f.status}" data-fchip="${f.tmp}">
+    <span class="fchip-ic">${f.preview ? `<img src="${f.preview}" alt="">` : ic(isVid(f) ? 'play' : 'file')}</span>
+    <span class="fchip-main"><b>${esc(f.name)}</b><small>${f.status === 'up' ? 'wird hochgeladen …' : f.status === 'err' ? 'Fehler – nochmal versuchen' : fmtSize(f.size)}</small></span>
+    ${f.status === 'up' ? '<span class="spin"></span>' : `<button type="button" class="icon-btn sm" data-unfile="${f.tmp}" title="Entfernen">${ic('x')}</button>`}</div>`).join('');
+}
+function drawAttRow(ch) {
+  const row = $('#attRow'); if (!row) return;
+  row.innerHTML = fileChips(ch) + attChips(ch); bindChatRefs(row);
+  $$('[data-unfile]', row).forEach((b) => b.onclick = () => {
+    const list = state.chatFiles[ch] || [], f = list.find((x) => x.tmp === b.dataset.unfile);
+    state.chatFiles[ch] = list.filter((x) => x !== f);
+    if (f?.path) api.removeFiles?.([f.path]).catch(() => {});
+    if (f?.preview) URL.revokeObjectURL(f.preview);
+    drawAttRow(ch);
+  });
+  const send = $('#chatSend'); if (send) send.classList.toggle('waiting', (state.chatFiles[ch] || []).some((f) => f.status === 'up'));
+}
+function addChatFiles(ch, fileList) {
+  if (!api.uploadFile) return toast('Bilder & Dateien gehen in der Web-Version (glitchworks.de/dashboard)', 'alert');
+  const list = state.chatFiles[ch] = state.chatFiles[ch] || [];
+  for (const file of [...fileList]) {
+    if (list.length >= MAX_FILES) { toast(`Höchstens ${MAX_FILES} Dateien pro Nachricht`, 'alert'); break; }
+    if (!file.size) { toast(`„${file.name}“ ist leer`, 'alert'); continue; }
+    if (file.size > FILE_MAX) { toast(`„${file.name}“ ist größer als 25 MB`, 'alert'); continue; }
+    const f = { tmp: uid(), name: file.name || 'datei', size: file.size, type: file.type || '', status: 'up', preview: isImg(file) ? URL.createObjectURL(file) : '' };
+    list.push(f);
+    api.uploadFile(file, 'chat-' + ch).then(({ id, path }) => { f.id = id; f.path = path; f.status = 'ok'; })
+      .catch((e) => { f.status = 'err'; toast(e.message || 'Hochladen fehlgeschlagen', 'alert'); })
+      .finally(() => { if (chatChannelOf() === ch) drawAttRow(ch); });
+  }
+  drawAttRow(ch);
 }
 const attChips = (ch) => (state.chatAttach[ch] || []).filter(taskById).map((id) => taskRef(id, { remove: true })).join('');
 function viewChat() {
@@ -781,37 +899,55 @@ function viewChat() {
     </div></div>
     <div class="chat-list" id="chatList">${chatListHtml(ch)}</div>
     <div class="composer">
-      <div class="att-row" id="attRow">${attChips(ch)}</div>
+      <div class="att-row" id="attRow">${fileChips(ch)}${attChips(ch)}</div>
       <div class="comp-row">
         <button class="icon-btn" id="attTask" title="Aufgabe anhängen">${ic('clip')}</button>
+        <button class="icon-btn" id="attMedia" title="Bild, Video oder Datei senden">${ic('image')}</button>
+        <input type="file" id="mediaInput" multiple hidden>
         <textarea class="input" id="chatInput" rows="1" maxlength="${MSG_MAX}" placeholder="Nachricht schreiben …">${esc(state.chatDraft[ch] || '')}</textarea>
         <button class="btn primary" id="chatSend" title="Senden">${ic('send')}<span>Senden</span></button>
       </div>
-      <div class="comp-hint">Enter = senden · Shift+Enter = neue Zeile · @Name erwähnt jemanden</div>
+      <div class="comp-hint">Enter = senden · Shift+Enter = neue Zeile · @Name erwähnt jemanden · Bilder auch per Einfügen (Strg+V) oder Hineinziehen</div>
     </div></div>`;
 }
 function bindChatRefs(scope) {
   $$('[data-open-task]', scope).forEach((b) => b.onclick = (e) => {
-    if (e.target.closest('[data-unattach]')) { e.stopPropagation(); const ch = chatChannelOf(); state.chatAttach[ch] = (state.chatAttach[ch] || []).filter((x) => x !== e.target.closest('[data-unattach]').dataset.unattach); $('#attRow').innerHTML = attChips(ch); bindChatRefs($('#attRow')); return; }
+    if (e.target.closest('[data-unattach]')) { e.stopPropagation(); const ch = chatChannelOf(); state.chatAttach[ch] = (state.chatAttach[ch] || []).filter((x) => x !== e.target.closest('[data-unattach]').dataset.unattach); drawAttRow(ch); return; }
     openTaskById(b.dataset.openTask);
   });
-  $$('[data-delmsg]', scope).forEach((b) => b.onclick = () => confirmModal('Nachricht löschen?', 'Sie verschwindet für alle im Team.', () => {
-    const id = b.dataset.delmsg; state.data.deleted[id] = now(); state.data.messages = state.data.messages.filter((m) => m.id !== id); persist(); refreshChat();
+  $$('[data-delmsg]', scope).forEach((b) => b.onclick = () => confirmModal('Nachricht löschen?', 'Sie verschwindet für alle im Team – samt Bildern, Videos und Dateien darin.', () => {
+    const id = b.dataset.delmsg, m = state.data.messages.find((x) => x.id === id);
+    state.data.deleted[id] = now(); state.data.messages = state.data.messages.filter((x) => x.id !== id); persist(); refreshChat();
+    const paths = (m?.files || []).map((f) => f.path).filter(Boolean); if (paths.length) api.removeFiles?.(paths).catch(() => {});
   }));
+  $$('[data-lightbox]', scope).forEach((b) => b.onclick = () => openLightbox(b.dataset.lightbox));
+  $$('[data-dlmsgfile]', scope).forEach((b) => b.onclick = () => { const { f } = findMsgFile(b.dataset.dlmsgfile); if (f) downloadFile(f); });
+  hydrateMedia(scope);
 }
 function scrollChat(force) { const el = $('#chatList'); if (el && (force || state.chatAtBottom)) el.scrollTop = el.scrollHeight; }
 function bindChat() {
   const ch = chatChannelOf(), inp = $('#chatInput'), list = $('#chatList');
   markRead(ch);
   $$('[data-chan]').forEach((b) => b.onclick = () => { state.chatChannel = b.dataset.chan; state.chatAtBottom = true; render(); });
-  bindChatRefs(list); bindChatRefs($('#attRow'));
+  const byKey = new Map(chatBlocks(ch).map((b) => [b.key, b.html]));
+  [...list.children].forEach((c) => { if (c.dataset.key) c.__html = byKey.get(c.dataset.key); });
+  bindChatRefs(list);
   list.onscroll = () => { state.chatAtBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60; };
   const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 160) + 'px'; };
   inp.oninput = () => { state.chatDraft[ch] = inp.value; grow(); };
   const touchDev = matchMedia('(hover: none)').matches;
   inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !touchDev && !e.isComposing) { e.preventDefault(); sendMsg(); } };
   $('#chatSend').onclick = () => { sendMsg(); if (!touchDev) inp.focus(); };
-  $('#attTask').onclick = () => openTaskPicker(ch, (ids) => { state.chatAttach[ch] = ids; $('#attRow').innerHTML = attChips(ch); bindChatRefs($('#attRow')); inp.focus(); });
+  $('#attTask').onclick = () => openTaskPicker(ch, (ids) => { state.chatAttach[ch] = ids; drawAttRow(ch); inp.focus(); });
+  const mi = $('#mediaInput');
+  $('#attMedia').onclick = () => mi.click();
+  mi.onchange = () => { addChatFiles(ch, mi.files); mi.value = ''; };
+  inp.onpaste = (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addChatFiles(ch, fs); } };
+  const box = $('.chat');
+  box.ondragover = (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); box.classList.add('drop-over'); } };
+  box.ondragleave = (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('drop-over'); };
+  box.ondrop = (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); box.classList.remove('drop-over'); addChatFiles(ch, e.dataTransfer.files); };
+  drawAttRow(ch);
   grow();
   requestAnimationFrame(() => scrollChat(true));
   if (state.focusChat) { state.focusChat = false; setTimeout(() => inp.focus(), 60); }
@@ -820,11 +956,15 @@ function sendMsg() {
   const ch = chatChannelOf(), inp = $('#chatInput');
   const text = inp.value.trim().slice(0, MSG_MAX);
   const taskIds = (state.chatAttach[ch] || []).filter(taskById).slice(0, MAX_ATTACH);
-  if (!text && !taskIds.length) return;
-  const m = { id: uid(), channel: ch, author: state.me, text, taskIds, createdAt: now() };
+  const pend = state.chatFiles[ch] || [];
+  if (pend.some((f) => f.status === 'up')) return toast('Einen Moment – die Dateien werden noch hochgeladen', 'clock');
+  const files = pend.filter((f) => f.status === 'ok').map((f) => ({ id: f.id, name: f.name.slice(0, 200), size: f.size, type: f.type, path: f.path }));
+  if (!text && !taskIds.length && !files.length) return;
+  const m = { id: uid(), channel: ch, author: state.me, text, taskIds, files, createdAt: now() };
   touch(m); state.data.messages.push(m);
-  state.chatDraft[ch] = ''; state.chatAttach[ch] = [];
-  inp.value = ''; inp.style.height = 'auto'; $('#attRow').innerHTML = '';
+  pend.forEach((f) => { if (f.preview) URL.revokeObjectURL(f.preview); });
+  state.chatDraft[ch] = ''; state.chatAttach[ch] = []; state.chatFiles[ch] = [];
+  inp.value = ''; inp.style.height = 'auto'; drawAttRow(ch);
   markRead(ch); state.chatAtBottom = true; persist(); refreshChat();
   // Erlaubnis für Desktop-Benachrichtigungen einmalig beim ersten Senden erfragen (braucht einen Klick)
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch {}
@@ -834,7 +974,7 @@ function refreshChat() {
   const el = $('#chatList');
   if (!el || state.view !== 'workspace' || state.tab !== 'chat' || !proj()) return;
   const ch = chatChannelOf();
-  el.innerHTML = chatListHtml(ch); bindChatRefs(el);
+  patchChatList(el, ch); bindChatRefs(el);
   if (document.visibilityState === 'visible') markRead(ch);
   scrollChat();
   const other = ch === 'general' ? state.projectId : 'general', b = $(`[data-chan="${ch === 'general' ? 'project' : 'general'}"]`);
@@ -885,7 +1025,9 @@ function notifyIncoming(d, beforeMsg, beforeNote) {
   for (const m of d.messages || []) {
     if (beforeMsg.has(m.id) || m.author === state.me || now() - m.createdAt > 10 * 60 * 1000 || viewing(m.channel)) continue;
     const where = m.channel === 'general' ? 'Team-Chat' : state.data.projects.find((p) => p.id === m.channel)?.name || 'Chat';
-    const body = m.text ? m.text.slice(0, 120) : `hat ${m.taskIds.length === 1 ? 'eine Aufgabe' : 'Aufgaben'} angehängt`;
+    const fs = m.files || [];
+    const body = m.text ? m.text.slice(0, 120) : fs.length ? (fs.every(isImg) ? (fs.length === 1 ? 'hat ein Bild geschickt' : `hat ${fs.length} Bilder geschickt`) : fs.some(isVid) ? 'hat ein Video geschickt' : 'hat eine Datei geschickt')
+      : `hat ${(m.taskIds || []).length === 1 ? 'eine Aufgabe' : 'Aufgaben'} angehängt`;
     toast(`${mentionsMe(m.text) ? '🔔 ' : ''}${m.author} (${where}): ${body}`, 'chat');
     try { if (document.visibilityState !== 'visible') new Notification(`NAL – ${m.author}${mentionsMe(m.text) ? ' hat dich erwähnt' : ''}`, { body: `${where}: ${body}` }); } catch {}
   }
@@ -1487,6 +1629,81 @@ function openTaskModal(task = null, preset = {}) {
       dropDraft(dKey); persist(); render(); toast('Aufgabe gelöscht', 'trash');
     }); };
   }, { cls: 'wide', isDirty: () => !!$('#modalRoot').__dirty?.(), onDiscard: () => dropDraft(draftKey(task?.id)), onClose: () => { $('#modalRoot').__dirty = null; } });
+}
+
+// ---------- Mein Profil: Profilbild, Farbe, Rolle ----------
+// Das Bild wird im Browser quadratisch zugeschnitten und auf 192 × 192 Pixel verkleinert (wenige KB),
+// damit es überall schnell als Icon erscheint.
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => resolve({ img, url });
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Dieses Bildformat kann der Browser nicht öffnen – bitte JPG oder PNG nehmen.')); };
+    img.src = url;
+  });
+}
+function avatarFrom(img, zoom = 1, ox = 0.5, oy = 0.5) {
+  const S = 192, c = document.createElement('canvas'); c.width = c.height = S;
+  const side = Math.min(img.naturalWidth, img.naturalHeight) / zoom;
+  const sx = (img.naturalWidth - side) * ox, sy = (img.naturalHeight - side) * oy;
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+  g.fillStyle = '#16161c'; g.fillRect(0, 0, S, S);
+  g.drawImage(img, sx, sy, side, side, 0, 0, S, S);
+  let q = 0.86, out = c.toDataURL('image/jpeg', q);
+  while (out.length > 60000 && q > 0.5) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
+  return out;
+}
+function openProfileModal() {
+  const me = member(state.me);
+  if (!me) return toast('Dein Profil wurde nicht gefunden', 'alert');
+  const draft = { avatar: avatarOf(state.me), c1: me.c1, c2: me.c2, role: me.role || '' };
+  let src = null, zoom = 1, ox = 0.5, oy = 0.5;
+  const preview = () => draft.avatar ? `<img src="${draft.avatar}" alt="">` : `<span style="background:linear-gradient(135deg,${draft.c1},${draft.c2})">${esc(state.me.slice(0, 1).toUpperCase())}</span>`;
+  modal(`<h2>${ic('user')} Mein Profil<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="form profile">
+      <div class="pf-top">
+        <div class="pf-pic" id="pfPic">${preview()}</div>
+        <div class="pf-actions">
+          <b class="pf-name">${esc(state.me)}</b>
+          <span class="hint">So sehen dich die anderen überall – im Chat, an Aufgaben und im Team.</span>
+          <div class="row-btns"><button type="button" class="btn primary" id="pfPick">${ic('image')} Bild auswählen</button>
+            <button type="button" class="btn" id="pfRemove" ${draft.avatar ? '' : 'hidden'}>${ic('trash')} Entfernen</button></div>
+          <input type="file" id="pfFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
+      </div>
+      <div class="pf-crop" id="pfCrop" hidden>
+        <div class="field"><label>Zoom</label><input type="range" id="pfZoom" min="1" max="3" step="0.05" value="1"></div>
+        <div class="two"><div class="field"><label>Links ↔ Rechts</label><input type="range" id="pfX" min="0" max="1" step="0.01" value="0.5"></div>
+          <div class="field"><label>Oben ↕ Unten</label><input type="range" id="pfY" min="0" max="1" step="0.01" value="0.5"></div></div>
+      </div>
+      <div class="field"><label>Rolle im Team (optional)</label><input class="input" id="pfRole" maxlength="60" placeholder="z. B. Programmierung & Level-Design" value="${esc(draft.role)}"></div>
+      <div class="field"><label>Farbe (wenn kein Bild gesetzt ist)</label><div class="pf-colors">${MEMBER_COLORS.map(([a, b]) => `<button type="button" class="pf-color ${draft.c1 === a ? 'on' : ''}" data-c1="${a}" data-c2="${b}" style="background:linear-gradient(135deg,${a},${b})"></button>`).join('')}</div></div>
+      <p class="hint">Den Namen kannst du nicht ändern, weil eure Aufgaben daran hängen. Falls nötig, sag Luca Bescheid.</p>
+      <div class="actions"><span class="spacer"></span><button class="btn" data-cancel>Abbrechen</button><button class="btn primary" id="pfSave">${ic('check')} Speichern</button></div>
+    </div>`, (root, close) => {
+    const redraw = () => { $('#pfPic', root).innerHTML = preview(); $('#pfRemove', root).hidden = !draft.avatar; };
+    const recrop = () => { if (src) { draft.avatar = avatarFrom(src, zoom, ox, oy); redraw(); } };
+    $('#pfPick', root).onclick = () => $('#pfFile', root).click();
+    $('#pfFile', root).onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      if (f.size > 15 * 1024 * 1024) return toast('Das Bild ist größer als 15 MB', 'alert');
+      try { const { img, url } = await loadImageFile(f); src = img; zoom = 1; ox = oy = 0.5;
+        $('#pfZoom', root).value = 1; $('#pfX', root).value = 0.5; $('#pfY', root).value = 0.5;
+        $('#pfCrop', root).hidden = false; recrop(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) { toast(err.message, 'alert'); }
+    };
+    $('#pfZoom', root).oninput = (e) => { zoom = Number(e.target.value); recrop(); };
+    $('#pfX', root).oninput = (e) => { ox = Number(e.target.value); recrop(); };
+    $('#pfY', root).oninput = (e) => { oy = Number(e.target.value); recrop(); };
+    $('#pfRemove', root).onclick = () => { draft.avatar = ''; src = null; $('#pfCrop', root).hidden = true; redraw(); };
+    $$('.pf-color', root).forEach((b) => b.onclick = () => { draft.c1 = b.dataset.c1; draft.c2 = b.dataset.c2; $$('.pf-color', root).forEach((x) => x.classList.toggle('on', x === b)); redraw(); });
+    root.__dirty = () => draft.avatar !== avatarOf(state.me) || draft.c1 !== me.c1 || $('#pfRole', root).value.trim() !== (me.role || '');
+    $('#pfSave', root).onclick = () => {
+      const cur = member(state.me); if (!cur) return close();
+      cur.avatar = draft.avatar || ''; cur.c1 = draft.c1; cur.c2 = draft.c2; cur.role = $('#pfRole', root).value.trim().slice(0, 60);
+      touch(cur); persist(); close(); render(); toast('Profil gespeichert');
+    };
+  }, { isDirty: () => !!$('#modalRoot').__dirty?.(), onClose: () => { $('#modalRoot').__dirty = null; } });
 }
 
 function openProjectModal() {

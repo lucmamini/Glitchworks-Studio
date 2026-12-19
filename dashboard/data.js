@@ -181,8 +181,8 @@
       if (error) throw new Error(/exceeded|too large|size/i.test(error.message) ? `„${file.name}“ ist zu groß (max. 25 MB).` : error.message);
       return { id, path };
     },
-    fileUrl: async (path, download) => {
-      const { data, error } = await sb.storage.from('nal-files').createSignedUrl(path, 300, download ? { download } : undefined);
+    fileUrl: async (path, download, seconds = 300) => {
+      const { data, error } = await sb.storage.from('nal-files').createSignedUrl(path, seconds, download ? { download } : undefined);
       if (error) throw new Error(error.message);
       return data.signedUrl;
     },

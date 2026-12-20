@@ -205,16 +205,19 @@ api.onDataChanged((d) => {
   const incoming = mergeData(state.data, inc);          // zusammenführen statt ersetzen
   if (dataSig(incoming) === dataSig(state.data)) return; // nichts Neues -> nichts tun
   const before = new Set(state.data.tasks.map((t) => t.id));
+  const beforeAssign = new Map(state.data.tasks.map((t) => [t.id, (t.assignedAt || 0) + '|' + t.assignee]));
   const beforeMsg = new Set((state.data.messages || []).map((m) => m.id));
   const beforeNote = new Set((state.data.notes || []).map((n) => n.id));
   state.data = incoming;
   notifyIncoming(incoming, beforeMsg, beforeNote);
   refreshChat();
   try { $('#modalRoot').__refresh?.(); } catch {}
-  const fresh = d.tasks.filter((t) => !before.has(t.id) && t.createdBy !== state.me && (t.assignee === state.me || t.assignee === ALL));
+  // neu angelegt ODER dir neu zugeteilt
+  const fresh = d.tasks.filter((t) => (!before.has(t.id) || beforeAssign.get(t.id) !== (t.assignedAt || 0) + '|' + t.assignee) && isNewForMe(t));
   fresh.forEach((t) => {
-    toast(`${t.createdBy} hat dir eine Aufgabe gegeben: ${t.title}`, 'bolt');
-    try { new Notification('NAL – neue Aufgabe', { body: `${t.createdBy}: ${t.title}` }); } catch {}
+    const by = t.assignedBy || t.createdBy;
+    toast(`${by} hat dir eine Aufgabe gegeben: ${t.title}`, 'bolt');
+    try { new Notification('NAL – neue Aufgabe', { body: `${by}: ${t.title}` }); } catch {}
   });
   safeRender();
 });
@@ -229,7 +232,8 @@ setInterval(() => { if (renderPending && !busy()) safeRender(); }, 700);
 const proj = () => state.data.projects.find((p) => p.id === state.projectId);
 const tasksOf = (pid) => state.data.tasks.filter((t) => t.projectId === pid);
 const isOverdue = (t) => t.status !== 'done' && t.due && dayDiff(t.due) < 0;
-const isNewForMe = (t) => t.createdBy !== state.me && (t.assignee === state.me || t.assignee === ALL) && (!t.seenBy || !t.seenBy[state.me] || t.seenBy[state.me] < t.createdAt);
+const isNewForMe = (t) => t.status !== 'done' && (t.assignedBy || t.createdBy) !== state.me && (t.assignee === state.me || t.assignee === ALL)
+  && (!t.seenBy || !t.seenBy[state.me] || t.seenBy[state.me] < (t.assignedAt || t.createdAt));
 const forPerson = (list, p) => list.filter((t) => t.assignee === p || t.assignee === ALL);
 function sortTasks(list) {
   const st = { doing: 0, todo: 1, done: 2 }, pr = { high: 0, mid: 1, low: 2 };
@@ -347,9 +351,10 @@ function viewProjects() {
     const ts = tasksOf(p.id), done = ts.filter((t) => t.status === 'done').length;
     const open = ts.length - done, over = ts.filter(isOverdue).length, mine = forPerson(ts, state.me).filter((t) => t.status !== 'done').length;
     const pct = ts.length ? Math.round(done / ts.length * 100) : 0;
-    const unread = unreadIn(p.id);
-    return `<div class="glass proj-card" data-open="${p.id}" style="--c:${p.color};animation-delay:${i * 60}ms">
-      <div class="pc-top">${projLogo(p)}<div><h3>${esc(p.name)}</h3><span class="chip" style="margin-top:6px">${ts.length} Aufgaben</span>${unread ? `<span class="chip chat-new" data-open-chat="${p.id}" style="margin-top:6px">${ic('chat')} ${unread} neu</span>` : ''}</div></div>
+    const unread = unreadIn(p.id), fresh = ts.filter(isNewForMe).length;
+    return `<div class="glass proj-card ${fresh ? 'has-new' : ''}" data-open="${p.id}" style="--c:${p.color};animation-delay:${i * 60}ms">
+      ${fresh ? `<span class="pc-dot" title="${fresh} neue Aufgabe${fresh > 1 ? 'n' : ''} für dich"></span>` : ''}
+      <div class="pc-top">${projLogo(p)}<div><h3>${esc(p.name)}</h3><span class="chip" style="margin-top:6px">${ts.length} Aufgaben</span>${fresh ? `<span class="chip new-chip" style="margin-top:6px"><i></i>${fresh} neu für dich</span>` : ''}${unread ? `<span class="chip chat-new" data-open-chat="${p.id}" style="margin-top:6px">${ic('chat')} ${unread} neu</span>` : ''}</div></div>
       <div class="desc">${esc(p.description || 'Keine Beschreibung')}</div>
       ${(() => { const e = nextEvents(p.id, 1)[0]; return e ? `<div class="pc-evt" style="--ec:${evType(e)[1]}">${ic(evType(e)[2])}<b>${esc(e.title)}</b><span>${relDay(e.date)} · ${fmtDate(e.date)}</span></div>` : ''; })()}
       <div class="pc-stats"><span><b>${open}</b>offen</span><span><b>${mine}</b>für dich</span><span><b style="color:${over ? 'var(--bad)' : 'inherit'}">${over}</b>überfällig</span><span style="margin-left:auto"><b>${pct}%</b></span></div>
@@ -434,10 +439,11 @@ function taskCard(t, opts = {}) {
   const over = isOverdue(t), n = dayDiff(t.due);
   const dueChip = t.due ? `<span class="chip ${over ? 'overdue' : (n !== null && n <= 2 && t.status !== 'done') ? 'soon' : ''}">${ic('clock')} ${relDue(t.due)}</span>` : '';
   const showAssignee = opts.assignee !== false;
-  return `<div class="task ${t.status}" data-task="${t.id}" ${opts.drag ? 'draggable="true"' : ''}>
+  const fresh = isNewForMe(t);
+  return `<div class="task ${t.status} ${fresh ? 'is-new' : ''}" data-task="${t.id}" ${opts.drag ? 'draggable="true"' : ''}>
     <div class="check" data-toggle="${t.id}" title="${t.status === 'done' ? 'Wieder öffnen' : 'Als erledigt markieren'}">${ic('check')}</div>
     <div class="t-body">
-      <div class="t-title">${isNewForMe(t) ? '<span class="new-dot" title="Neu für dich"></span>' : ''}${esc(t.title)}</div>
+      <div class="t-title">${fresh ? '<span class="new-dot" title="Neu für dich"></span>' : ''}${esc(t.title)}${fresh ? '<span class="new-tag">Neu</span>' : ''}</div>
       ${t.description ? `<div class="t-desc">${esc(t.description)}</div>` : ''}
       <div class="t-meta">
         ${showAssignee ? av(t.assignee) : ''}
@@ -542,7 +548,7 @@ function viewCalendar(all) {
     const room = Math.max(0, 4 - ees.length);
     cells.push(`<div class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${ds === todayStr() ? 'today' : ''} ${ees.length ? 'has-evt' : ''}" data-day="${ds}"><div class="d">${d.getDate()}</div>
       ${ees.map((e) => `<div class="cal-evt" style="--ec:${evType(e)[1]}" data-event="${e.id}" title="${esc(evType(e)[0])}: ${esc(e.title)}${e.time ? ' · ' + esc(e.time) : ''}">${ic(evType(e)[2])}<span>${e.time ? `<i>${esc(e.time)}</i> ` : ''}${esc(e.title)}</span></div>`).join('')}
-      ${evs.slice(0, room).map((t) => `<div class="cal-ev ${t.status === 'done' ? 'done' : ''}" style="border-color:${pcolor(t.assignee)}" data-task="${t.id}" title="${esc(t.title)} – ${esc(t.assignee)}">${esc(t.title)}</div>`).join('')}
+      ${evs.slice(0, room).map((t) => `<div class="cal-ev ${t.status === 'done' ? 'done' : ''} ${isNewForMe(t) ? 'is-new' : ''}" style="border-color:${pcolor(t.assignee)}" data-task="${t.id}" title="${esc(t.title)} – ${esc(t.assignee)}">${esc(t.title)}</div>`).join('')}
       ${evs.length > room ? `<div class="hint">+${evs.length - room} weitere</div>` : ''}</div>`);
   }
   return `<div class="cal-head"><button class="icon-btn" id="calPrev">${ic('left')}</button><h3>${MONTHS[m]} ${y}</h3><button class="icon-btn" id="calNext">${ic('right')}</button>
@@ -596,7 +602,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.3.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.3.1' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -730,11 +736,24 @@ function bindWorkspace() {
     bindAppSettings();
   }
 
-  // Gesehene neue Aufgaben in der Übersicht nach kurzer Zeit als gelesen markieren
-  if (state.tab === 'overview') {
-    const fresh = tasksOf(p.id).filter(isNewForMe);
-    if (fresh.length) setTimeout(() => { fresh.forEach((t) => markSeen(t)); persist(); }, 6000);
-  }
+  bindSeenOnHover();
+}
+// Neue Aufgabe gilt als gesehen, sobald man kurz mit der Maus drüberfährt (oder sie öffnet).
+// Nur die betroffenen Karten werden angepasst – kein Neuzeichnen, damit z. B. Drag & Drop nicht abbricht.
+function bindSeenOnHover() {
+  $$('.is-new[data-task]').forEach((el) => {
+    let timer = null;
+    el.addEventListener('mouseenter', () => { timer = setTimeout(() => seeTask(el.dataset.task), 350); });
+    el.addEventListener('mouseleave', () => clearTimeout(timer));
+  });
+}
+function seeTask(id) {
+  const t = taskById(id);
+  if (!t || !isNewForMe(t)) return;
+  markSeen(t); persist();
+  $$(`[data-task="${CSS.escape(id)}"]`).forEach((c) => { c.classList.add('seen-now'); c.classList.remove('is-new'); c.querySelector('.new-dot')?.remove(); c.querySelector('.new-tag')?.remove(); });
+  const n = tasksOf(state.projectId).filter(isNewForMe).length, tab = $('[data-tab="overview"]');
+  if (tab) { $$('.count', tab).forEach((x) => x.remove()); if (n) tab.insertAdjacentHTML('beforeend', `<span class="count hot">${n} neu</span>`); }
 }
 function markSeen(t) { t.seenBy = { ...(t.seenBy || {}), [state.me]: now() }; }
 
@@ -1600,7 +1619,8 @@ function openTaskModal(task = null, preset = {}) {
         // Immer auf den AKTUELLEN Datenstand schreiben (der Sync kann ihn inzwischen ersetzt haben)
         let cur = taskById(task.id);
         if (!cur) { cur = { ...task }; state.data.tasks.push(cur); }   // wurde woanders gelöscht -> wiederherstellen
-        const wasDone = cur.status === 'done'; Object.assign(cur, vals);
+        const wasDone = cur.status === 'done', prevAssignee = cur.assignee; Object.assign(cur, vals);
+        if (vals.assignee !== prevAssignee) { cur.assignedAt = now(); cur.assignedBy = state.me; }
         if (!wasDone && cur.status === 'done') cur.doneAt = now(); if (cur.status !== 'done') cur.doneAt = null;
         touch(cur); id = cur.id; if (!after) toast('Gespeichert');
       }

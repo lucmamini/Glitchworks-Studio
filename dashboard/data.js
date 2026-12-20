@@ -22,7 +22,7 @@
 
   // ---------- Hilfsfunktionen ----------
   // Eintragsart in der Datenbank -> Liste im App-Datenstand
-  const LISTS = { team: 'team', project: 'projects', task: 'tasks', event: 'events', msg: 'messages', note: 'notes', file: 'files' };
+  const LISTS = { team: 'team', project: 'projects', task: 'tasks', event: 'events', msg: 'messages', note: 'notes', file: 'files', seen: 'seen' };
   const key = (kind, id) => `${kind}:${id}`;
   function put(r) {
     const k = key(r.kind, r.id), cur = rows.get(k);
@@ -30,7 +30,7 @@
     return false;
   }
   function buildData() {
-    const d = { version: 1, team: [], projects: [], tasks: [], events: [], messages: [], notes: [], files: [], deleted: {} };
+    const d = { version: 1, team: [], projects: [], tasks: [], events: [], messages: [], notes: [], files: [], seen: [], deleted: {} };
     for (const r of rows.values()) {
       const list = LISTS[r.kind] ? d[LISTS[r.kind]] : null;
       if (!list) continue;

@@ -78,7 +78,7 @@ revoke all on table public.items from authenticated;
 grant select, insert, update on table public.items to authenticated;
 alter default privileges in schema public revoke all on tables from anon;
 alter default privileges in schema public revoke all on functions from anon;
-alter table public.items add constraint items_size check (pg_column_size(data) < 2000000 and length(id) <= 80 and kind in ('team','project','task','event','msg','note','file','vault','vault-header'));
+alter table public.items add constraint items_size check (pg_column_size(data) < 2000000 and length(id) <= 80 and kind in ('team','project','task','event','msg','note','file','seen','vault','vault-header'));
 
 -- Chat & Datei-Anhänge (19.12.2026): privater Speicher, nur Teammitglieder dürfen lesen/hochladen/löschen
 insert into storage.buckets (id, name, public, file_size_limit) values ('nal-files', 'nal-files', false, 26214400)

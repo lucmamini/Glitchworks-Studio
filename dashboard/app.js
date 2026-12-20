@@ -152,7 +152,7 @@ function seed() {
 function migrate(d) {
   d.deleted = d.deleted || {};
   if (!Array.isArray(d.team)) d.team = [];
-  for (const k of ['events', 'messages', 'notes', 'files']) if (!Array.isArray(d[k])) d[k] = [];
+  for (const k of ['events', 'messages', 'notes', 'files', 'seen']) if (!Array.isArray(d[k])) d[k] = [];
   // Feste IDs: alle PCs erzeugen dieselben Standard-Mitglieder -> kein Doppeln beim Sync
   for (const m of DEFAULT_TEAM) if (!d.team.some((x) => x.id === m.id) && !d.deleted[m.id]) { d.team.push({ ...m, createdAt: 1, updatedAt: 1 }); d.__migrated = true; }
   d.tasks.forEach((t) => { if (t.assignee === 'Beide') { t.assignee = ALL; t.updatedAt = (t.updatedAt || 0) + 1; d.__migrated = true; } });
@@ -166,11 +166,17 @@ function migrate(d) {
 function mergeData(a, b) {
   const out = { ...a, ...b, version: 1, deleted: { ...(a.deleted || {}) } };
   for (const [id, t] of Object.entries(b.deleted || {})) out.deleted[id] = Math.max(out.deleted[id] || 0, t);
-  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files']) {
+  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files', 'seen']) {
     const map = new Map();
     for (const item of [...(a[key] || []), ...(b[key] || [])]) {
       const cur = map.get(item.id);
       if (!cur || (item.updatedAt || 0) > (cur.updatedAt || 0)) map.set(item.id, item);
+      // „Gesehen“-Einträge von zwei Geräten derselben Person zusammenführen (frühester Verlust ausgeschlossen)
+      if (key === 'seen' && cur && cur !== item) {
+        const win = map.get(item.id), lose = win === item ? cur : item, tasks = { ...(lose.tasks || {}) };
+        for (const [id, ts] of Object.entries(win.tasks || {})) tasks[id] = Math.max(tasks[id] || 0, ts);
+        map.set(item.id, { ...win, tasks });
+      }
     }
     out[key] = [...map.values()].filter((it) => !(out.deleted[it.id] && out.deleted[it.id] >= (it.updatedAt || 0)));
   }
@@ -232,8 +238,12 @@ setInterval(() => { if (renderPending && !busy()) safeRender(); }, 700);
 const proj = () => state.data.projects.find((p) => p.id === state.projectId);
 const tasksOf = (pid) => state.data.tasks.filter((t) => t.projectId === pid);
 const isOverdue = (t) => t.status !== 'done' && t.due && dayDiff(t.due) < 0;
+// „Gesehen“ steht in einem eigenen Eintrag pro Person (kind 'seen'), damit es sicher gespeichert wird
+// und nie mit Änderungen anderer an der Aufgabe kollidiert. seenBy in der Aufgabe gilt weiter (ältere Daten).
+const mySeen = () => (state.data.seen || []).find((x) => x.user === state.me);
+const seenAt = (t) => Math.max(Number(t.seenBy?.[state.me]) || 0, Number(mySeen()?.tasks?.[t.id]) || 0);
 const isNewForMe = (t) => t.status !== 'done' && (t.assignedBy || t.createdBy) !== state.me && (t.assignee === state.me || t.assignee === ALL)
-  && (!t.seenBy || !t.seenBy[state.me] || t.seenBy[state.me] < (t.assignedAt || t.createdAt));
+  && seenAt(t) < (t.assignedAt || t.createdAt);
 const forPerson = (list, p) => list.filter((t) => t.assignee === p || t.assignee === ALL);
 function sortTasks(list) {
   const st = { doing: 0, todo: 1, done: 2 }, pr = { high: 0, mid: 1, low: 2 };
@@ -602,7 +612,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.3.1' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.3.2' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -755,7 +765,17 @@ function seeTask(id) {
   const n = tasksOf(state.projectId).filter(isNewForMe).length, tab = $('[data-tab="overview"]');
   if (tab) { $$('.count', tab).forEach((x) => x.remove()); if (n) tab.insertAdjacentHTML('beforeend', `<span class="count hot">${n} neu</span>`); }
 }
-function markSeen(t) { t.seenBy = { ...(t.seenBy || {}), [state.me]: now() }; }
+function markSeen(t) {
+  if (!t || !state.me) return;
+  if (!Array.isArray(state.data.seen)) state.data.seen = [];
+  let row = mySeen();
+  if (!row) { const m = member(state.me); row = { id: 'seen-' + String(m?.id || state.me).replace(/[^\w-]/g, '').slice(0, 60), user: state.me, tasks: {} }; state.data.seen.push(row); }
+  // nur Einträge zu Aufgaben behalten, die es noch gibt (hält den Eintrag klein)
+  const alive = new Set(state.data.tasks.map((x) => x.id)), tasks = {};
+  for (const [id, ts] of Object.entries(row.tasks || {})) if (alive.has(id)) tasks[id] = ts;
+  tasks[t.id] = now();
+  row.tasks = tasks; touch(row);
+}
 
 // =====================================================================
 // ---------- Chat ----------

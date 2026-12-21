@@ -203,7 +203,10 @@ function persist() {
     }
   }, 120);
 }
-function touch(obj) { obj.updatedAt = now(); obj.updatedBy = state.me; }
+function touch(obj) {
+  obj.updatedAt = now(); obj.updatedBy = state.me;
+  if ('status' in obj) { if (obj.status === 'done' && obj.doneAt && now() - obj.doneAt < 3000) obj.doneBy = state.me; if (obj.status !== 'done') delete obj.doneBy; }
+}
 
 api.onDataChanged((d) => {
   if (!d) return;
@@ -264,6 +267,8 @@ const filesOf = (tid) => (state.data.files || []).filter((f) => f.taskId === tid
 const msgsAbout = (tid) => (state.data.messages || []).filter((m) => (m.taskIds || []).includes(tid)).sort((a, b) => b.createdAt - a.createdAt);
 const taskById = (id) => state.data.tasks.find((t) => t.id === id);
 const progOf = (t) => (t.status === 'done' ? 100 : Math.max(0, Math.min(100, Number(t.progress) || 0)));
+const checkOf = (t) => (Array.isArray(t.checklist) ? t.checklist.filter((c) => c && c.id && typeof c.text === 'string') : []);
+const checkPct = (list) => (list.length ? Math.round((list.filter((c) => c.done).length / list.length) * 100) : null);
 // Gelesen-Stand pro Kanal – lokal im Browser, pro Person
 const readKey = () => `nal-read:${state.me}`;
 const readMap = () => { try { return JSON.parse(localStorage.getItem(readKey())) || {}; } catch { return {}; } };
@@ -375,7 +380,7 @@ function viewProjects() {
     <div class="ps-head"><div>
       <div class="hello"><button type="button" class="hello-me" id="openProfile2" title="Mein Profil bearbeiten">${av(state.me)}<span>${greet}, ${esc(state.me)}</span><span class="hello-edit">${ic('user')} Profil</span></button></div>
       <h1>Welches <em>Projekt</em> heute?</h1></div>
-      <div class="row-btns">${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
+      <div class="row-btns"><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
         <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
     </div>
     <div class="ps-grid">${cards}
@@ -397,6 +402,8 @@ function bindProjects() {
   };
   $('#newProj').onclick = () => openProjectModal();
   $('#openProfile2').onclick = openProfileModal;
+  $('#openSearchP').onclick = openSearch;
+  $('#openNews').onclick = () => openWhatsNew(state.lastVisit || now() - 864e5, false);
   if ($('#switchUser')) $('#switchUser').onclick = switchUser;
   $('#openSettings').onclick = () => { state.view = 'appsettings'; render(); };
   $('#openVault').onclick = () => { state.view = 'vault'; render(); };
@@ -439,6 +446,7 @@ function viewWorkspace() {
     <section class="content">
       <div class="topbar"><div><h2>${tt}</h2><div class="sub">${sub}</div></div>
         ${state.tab !== 'settings' && state.tab !== 'chat' ? `<div class="search">${ic('search')}<input class="input" id="search" placeholder="Aufgaben durchsuchen…" value="${esc(state.search)}"></div>` : ''}
+        <button class="btn gs-btn" id="openSearchW" title="Alles durchsuchen (Strg+K)">${ic('search')}<span>Alles durchsuchen</span><kbd>Strg K</kbd></button>
         ${state.tab !== 'settings' ? `<button class="btn primary" id="newTask">${ic('plus')} Neue Aufgabe</button>` : ''}
       </div>
       <div class="view ${state.tab === 'chat' ? 'chat-view' : ''}" id="view">${state.tab === 'overview' ? viewOverview(ts) : state.tab === 'board' ? viewBoard(ts) : state.tab === 'calendar' ? viewCalendar(ts) : state.tab === 'chat' ? viewChat() : viewSettings(p)}</div>
@@ -462,6 +470,7 @@ function taskCard(t, opts = {}) {
         ${t.category ? `<span class="chip">${esc(t.category)}</span>` : ''}
         ${t.status === 'doing' && !opts.drag ? `<span class="chip mid">${ic('play')} In Arbeit</span>` : ''}
         ${t.status !== 'done' && progOf(t) > 0 ? `<span class="chip prog" title="Stand: ${progOf(t)} %"><i style="width:${progOf(t)}%"></i><em>${progOf(t)} %</em></span>` : ''}
+        ${checkOf(t).length ? `<span class="chip ${checkOf(t).every((c) => c.done) ? 'ok' : ''}" title="Checkliste">${ic('check')} ${checkOf(t).filter((c) => c.done).length}/${checkOf(t).length}</span>` : ''}
         ${filesOf(t.id).length ? `<span class="chip" title="Dateien">${ic('clip')} ${filesOf(t.id).length}</span>` : ''}
         ${msgsAbout(t.id).length ? `<span class="chip" title="Im Chat erwähnt">${ic('chat')} ${msgsAbout(t.id).length}</span>` : ''}
         ${t.createdBy !== t.assignee ? `<span class="from">von ${t.createdBy}</span>` : ''}
@@ -612,7 +621,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.3.2' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.4.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -668,6 +677,7 @@ function bindAppSettings() {
 // ---------- Events Workspace ----------
 function bindWorkspace() {
   const p = proj();
+  $('#openSearchW').onclick = openSearch;
   $$('[data-tab]').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; if (state.tab === 'chat') state.chatAtBottom = true; render(); });
   if (state.tab === 'chat') bindChat();
   $$('[data-person]').forEach((b) => b.onclick = () => { state.tab = 'board'; state.boardFilter = b.dataset.person; render(); });
@@ -1465,6 +1475,7 @@ function openTaskModal(task = null, preset = {}) {
   const base = { ...t };              // gespeicherter Stand – Stand-Updates gelten sofort als gespeichert
   let initial = sig(base);
   const pendingFiles = [];            // neue Aufgabe: Dateien werden nach dem Anlegen hochgeladen
+  let checklist = checkOf(task || {}).map((c) => ({ ...c }));   // Checkliste wird bei bestehenden Aufgaben sofort gespeichert
   const canFiles = !!api.uploadFile;
   const segBtns = (name, opts, val) => opts.map(([k, l]) => `<button type="button" class="${val === k ? 'on' : ''}" data-${name}="${esc(k)}">${l}</button>`).join('');
   const side = `
@@ -1490,6 +1501,11 @@ function openTaskModal(task = null, preset = {}) {
     <div class="form tm-main">
       <div class="field"><label>Titel</label><input class="input" id="tTitle" placeholder="Was ist zu tun?" value="${esc(t.title)}"></div>
       <div class="field"><label>Worum geht es?</label><textarea class="input" id="tDesc" placeholder="Details, Links, Hinweise …">${esc(t.description)}</textarea></div>
+      <div class="field"><label class="cl-label">Checkliste <span id="clCount"></span></label>
+        <div class="cl-bar" id="clBar" hidden><i></i></div>
+        <div class="checklist" id="clList"></div>
+        <div class="cl-add"><input class="input" id="clNew" maxlength="200" placeholder="+ Schritt hinzufügen (Enter)"><button type="button" class="btn" id="clAdd">${ic('plus')}</button></div>
+      </div>
       <div class="field"><label>Zuweisen an</label><div class="seg" id="segA" style="flex-wrap:wrap">${segBtns('a', [...PEOPLE_FN().concat(t.assignee && t.assignee !== ALL && !member(t.assignee) ? [t.assignee] : []).map((p) => [p, av(p) + ' ' + esc(p)]), [ALL, av(ALL) + ' Alle']], t.assignee)}</div></div>
       <div class="two">
         <div class="field"><label>Zu erledigen bis</label><input type="date" class="input" id="tDue" value="${esc(t.due)}"></div>
@@ -1521,6 +1537,44 @@ function openTaskModal(task = null, preset = {}) {
       if (Number(prog.value) < 100 && t.status === 'done') setStatus('doing');
       if (Number(prog.value) > 0 && t.status === 'todo') setStatus('doing');
     };
+    // ---- Checkliste ----
+    const clSave = () => {
+      const pct = checkPct(checklist);
+      if (pct !== null) { prog.step = '1'; setProg(pct); prog.disabled = true; } else { prog.disabled = false; prog.step = '5'; }
+      if (pct !== null) { if (pct === 100 && t.status !== 'done') setStatus('done'); else if (pct < 100 && t.status === 'done') setStatus('doing'); else if (pct > 0 && t.status === 'todo') setStatus('doing'); }
+      if (isNew) return;
+      const cur = taskById(task.id); if (!cur) return;
+      cur.checklist = checklist.map((c) => ({ ...c }));
+      if (pct !== null) {
+        cur.progress = pct;
+        if (pct === 100 && cur.status !== 'done') { cur.status = 'done'; cur.doneAt = now(); }
+        else if (pct < 100 && cur.status === 'done') { cur.status = 'doing'; cur.doneAt = null; }
+        else if (pct > 0 && cur.status === 'todo') cur.status = 'doing';
+      }
+      touch(cur); persist();
+      base.progress = cur.progress; base.status = cur.status; t.progress = cur.progress; initial = sig(base);
+    };
+    const clDraw = () => {
+      const el = $('#clList', root), done = checklist.filter((c) => c.done).length, pct = checkPct(checklist);
+      $('#clCount', root).textContent = checklist.length ? `${done}/${checklist.length}` : '';
+      $('#clBar', root).hidden = !checklist.length; $('#clBar i', root).style.width = (pct || 0) + '%';
+      el.innerHTML = checklist.map((c) => `<div class="cl-item ${c.done ? 'done' : ''}" data-cl="${c.id}">
+        <button type="button" class="cl-box" data-cltoggle="${c.id}" title="${c.done ? 'Wieder öffnen' : 'Abhaken'}">${ic('check')}</button>
+        <input class="cl-text" data-cledit="${c.id}" value="${esc(c.text)}" maxlength="200">
+        ${c.done && c.doneBy ? `<span class="cl-by" title="${esc(new Date(c.doneAt || 0).toLocaleString('de-DE'))}">${av(c.doneBy, 'xs')}</span>` : ''}
+        <button type="button" class="icon-btn sm" data-cldel="${c.id}" title="Entfernen">${ic('x')}</button></div>`).join('');
+      $$('[data-cltoggle]', el).forEach((b) => b.onclick = () => { const c = checklist.find((x) => x.id === b.dataset.cltoggle); c.done = !c.done; c.doneBy = c.done ? state.me : null; c.doneAt = c.done ? now() : null; clSave(); clDraw(); });
+      $$('[data-cldel]', el).forEach((b) => b.onclick = () => { checklist = checklist.filter((x) => x.id !== b.dataset.cldel); clSave(); clDraw(); });
+      $$('[data-cledit]', el).forEach((inp) => {
+        inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); inp.blur(); } };
+        inp.onchange = () => { const c = checklist.find((x) => x.id === inp.dataset.cledit); const v = inp.value.trim(); if (!v) { checklist = checklist.filter((x) => x !== c); clDraw(); } else c.text = v; clSave(); };
+      });
+    };
+    const clAdd = () => { const i = $('#clNew', root), v = i.value.trim(); if (!v) return; if (checklist.length >= 50) return toast('Höchstens 50 Schritte', 'alert');
+      checklist.push({ id: uid(), text: v.slice(0, 200), done: false }); i.value = ''; clSave(); clDraw(); i.focus(); };
+    $('#clAdd', root).onclick = clAdd;
+    $('#clNew', root).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); clAdd(); } };
+    clDraw(); if (checklist.length) { prog.step = '1'; setProg(checkPct(checklist)); prog.disabled = true; }
     const title = $('#tTitle', root); if (isNew) setTimeout(() => title.focus(), 50);
     if (restored) toast('Nicht gespeicherter Entwurf wiederhergestellt', 'bolt');
     const current = () => ({ title: title.value, description: $('#tDesc', root).value,
@@ -1528,7 +1582,7 @@ function openTaskModal(task = null, preset = {}) {
     let draftTimer = null;
     const saveDraft = () => { clearTimeout(draftTimer); draftTimer = setTimeout(() => { if (title.isConnected) writeDraft(dKey, { ...current(), ts: now() }); }, 250); };
     const form = $('.tm-main', root); form.addEventListener('input', saveDraft); form.addEventListener('click', saveDraft); prog.addEventListener('input', saveDraft);
-    root.__dirty = () => { const c = current(); return sig({ title: c.title, description: c.description, ...c.vals }) !== initial || restored || pendingFiles.length > 0; };
+    root.__dirty = () => { const c = current(); return sig({ title: c.title, description: c.description, ...c.vals }) !== initial || restored || pendingFiles.length > 0 || (isNew && checklist.length > 0); };
 
     // --- Stand-Updates, Dateien, Chat-Bezüge (werden auch live aktualisiert) ---
     const liveId = () => task?.id || t.id;
@@ -1631,7 +1685,8 @@ function openTaskModal(task = null, preset = {}) {
         progress: t.status === 'done' ? 100 : Number(prog.value) };
       let id;
       if (isNew) {
-        const n = { id: uid(), projectId: state.projectId, createdBy: state.me, createdAt: now(), seenBy: { [state.me]: now() }, ...vals, doneAt: vals.status === 'done' ? now() : null };
+        const n = { id: uid(), projectId: state.projectId, createdBy: state.me, createdAt: now(), seenBy: { [state.me]: now() }, ...vals, doneAt: vals.status === 'done' ? now() : null,
+          checklist: checklist.map((c) => ({ ...c })) };
         touch(n); state.data.tasks.push(n); id = n.id;
         toast(vals.assignee === state.me ? 'Aufgabe angelegt' : `Aufgabe an ${vals.assignee} vergeben`);
         if (pendingFiles.length) { const files = pendingFiles.map((x) => x.file); toast(`${files.length} ${files.length === 1 ? 'Datei wird' : 'Dateien werden'} hochgeladen …`, 'upload'); uploadFor(n.id, files).then(() => { toast('Dateien angehängt', 'clip'); safeRender(); }); }
@@ -1801,6 +1856,158 @@ function bubbles() {
 }
 
 // ---------- Start ----------
+// =====================================================================
+// ---------- Suche über alles (Strg+K) ----------
+// Aufgaben (inkl. Checklisten), Chat, Dateien, Termine, Stand-Updates und Projekte – über alle Projekte hinweg.
+// =====================================================================
+function hl(text, words, max = 0) {
+  let t = String(text || '');
+  if (max && t.length > max) {
+    const low = t.toLowerCase(), i = Math.min(...words.map((w) => low.indexOf(w)).filter((x) => x >= 0), t.length);
+    const start = Math.max(0, Math.min(i - Math.floor(max / 3), t.length - max));
+    t = (start > 0 ? '… ' : '') + t.slice(start, start + max) + (start + max < t.length ? ' …' : '');
+  }
+  if (!words.length) return esc(t);
+  const re = new RegExp(`(${words.map(reEsc).join('|')})`, 'gi');
+  return t.split(re).map((part, k) => (k % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+}
+function searchAll(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return { words, groups: [] };
+  const hit = (...parts) => { const h = parts.join(' ').toLowerCase(); return words.every((w) => h.includes(w)); };
+  const pname = (id) => (id === 'general' ? 'Ganzes Team' : state.data.projects.find((p) => p.id === id)?.name || '');
+  const groups = [];
+  const tasks = state.data.tasks.filter((t) => hit(t.title, t.description, t.assignee, t.category, pname(t.projectId), checkOf(t).map((c) => c.text).join(' ')))
+    .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (b.updatedAt || 0) - (a.updatedAt || 0));
+  if (tasks.length) groups.push(['Aufgaben', 'list', tasks.slice(0, 12).map((t) => {
+    const cl = checkOf(t).find((c) => hit(c.text)), inDesc = !hit(t.title) && t.description && hit(t.description);
+    return { act: `task:${t.id}`, title: hl(t.title, words), sub: `${STATUS[t.status]} · ${esc(t.assignee)} · ${esc(pname(t.projectId))}${cl ? ` · ☐ ${hl(cl.text, words, 60)}` : inDesc ? ` · ${hl(t.description, words, 70)}` : ''}`, dot: STATUS_COLOR[t.status] };
+  })]);
+  const msgs = (state.data.messages || []).filter((m) => hit(m.text, m.author, (m.files || []).map((f) => f.name).join(' '))).sort((a, b) => b.createdAt - a.createdAt);
+  if (msgs.length) groups.push(['Chat', 'chat', msgs.slice(0, 10).map((m) => ({ act: `msg:${m.id}`, title: m.text ? hl(m.text, words, 90) : hl((m.files || []).map((f) => f.name).join(', '), words), sub: `${esc(m.author)} · ${esc(pname(m.channel))} · ${ago(m.createdAt)}`, av: m.author }))]);
+  const files = [
+    ...(state.data.files || []).filter((f) => hit(f.name, f.author)).map((f) => ({ f, where: taskById(f.taskId)?.title || 'Aufgabe', act: `task:${f.taskId}` })),
+    ...(state.data.messages || []).flatMap((m) => (m.files || []).filter((f) => hit(f.name)).map((f) => ({ f, where: 'Chat · ' + pname(m.channel), act: `msg:${m.id}` }))),
+  ];
+  if (files.length) groups.push(['Dateien', 'clip', files.slice(0, 10).map(({ f, where, act }) => ({ act, title: hl(f.name, words), sub: `${fmtSize(f.size || 0)} · ${esc(where)}`, icon: isImg(f) ? 'image' : isVid(f) ? 'play' : 'file' }))]);
+  const evs = (state.data.events || []).filter((e) => hit(e.title, e.note, evType(e)[0])).sort((a, b) => a.date.localeCompare(b.date));
+  if (evs.length) groups.push(['Termine', 'cal', evs.slice(0, 8).map((e) => ({ act: `event:${e.id}`, title: hl(e.title, words), sub: `${evType(e)[0]} · ${fmtDate(e.date)}${e.time ? ' · ' + esc(e.time) : ''} · ${e.projectId === '*' ? 'alle Projekte' : esc(pname(e.projectId))}`, dot: evType(e)[1] }))]);
+  const notes = (state.data.notes || []).filter((n) => hit(n.text, n.author)).sort((a, b) => b.createdAt - a.createdAt);
+  if (notes.length) groups.push(['Stand-Updates', 'pulse', notes.slice(0, 8).map((n) => ({ act: `task:${n.taskId}`, title: hl(n.text, words, 90), sub: `${esc(n.author)} · ${n.progress} % · ${esc(taskById(n.taskId)?.title || 'gelöschte Aufgabe')}`, av: n.author }))]);
+  const projs = state.data.projects.filter((p) => hit(p.name, p.description));
+  if (projs.length) groups.push(['Projekte', 'grid', projs.map((p) => ({ act: `proj:${p.id}`, title: hl(p.name, words), sub: esc(p.description || ''), dot: p.color }))]);
+  return { words, groups };
+}
+function runSearchAction(act) {
+  const [kind, id] = [act.slice(0, act.indexOf(':')), act.slice(act.indexOf(':') + 1)];
+  if (kind === 'task') return openTaskById(id);
+  if (kind === 'proj') { state.projectId = id; state.view = 'workspace'; state.tab = 'overview'; state.search = ''; return render(); }
+  if (kind === 'event') {
+    const e = (state.data.events || []).find((x) => x.id === id); if (!e) return;
+    if (e.projectId !== '*') state.projectId = e.projectId; else if (!proj()) state.projectId = state.data.projects[0]?.id;
+    state.view = 'workspace'; state.tab = 'calendar'; const d = new Date(e.date + 'T00:00:00'); state.calMonth = new Date(d.getFullYear(), d.getMonth(), 1); render();
+    return openEventModal(e);
+  }
+  if (kind === 'msg') {
+    const m = (state.data.messages || []).find((x) => x.id === id); if (!m) return;
+    if (m.channel === 'general') { state.chatChannel = 'general'; if (!proj()) state.projectId = state.data.projects[0]?.id; }
+    else { state.chatChannel = 'project'; state.projectId = m.channel; }
+    state.view = 'workspace'; state.tab = 'chat'; state.chatAtBottom = false; render();
+    requestAnimationFrame(() => { const el = $(`.msg[data-msg="${CSS.escape(id)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2200); } });
+  }
+}
+function openSearch() {
+  if ($('.modal.search-modal')) return;
+  let sel = 0, acts = [];
+  modal(`<div class="gs-head">${ic('search')}<input class="input" id="gsQ" placeholder="Alles durchsuchen – Aufgaben, Chat, Dateien, Termine …" autocomplete="off"><kbd>Esc</kbd></div>
+    <div class="gs-results" id="gsRes"><div class="gs-empty">${ic('search')}<span>Tippe, um über alle Projekte zu suchen.<br><small>Tipp: mehrere Wörter grenzen ein, z. B. „Niklas Steuerung“</small></span></div></div>`,
+  (root, close) => {
+    const q = $('#gsQ', root), res = $('#gsRes', root);
+    const mark = () => { $$('.gs-item', res).forEach((x, i) => x.classList.toggle('on', i === sel)); $$('.gs-item', res)[sel]?.scrollIntoView({ block: 'nearest' }); };
+    const draw = () => {
+      const { groups } = searchAll(q.value); acts = []; sel = 0;
+      if (!q.value.trim()) { res.innerHTML = `<div class="gs-empty">${ic('search')}<span>Tippe, um über alle Projekte zu suchen.<br><small>Tipp: mehrere Wörter grenzen ein, z. B. „Niklas Steuerung“</small></span></div>`; return; }
+      if (!groups.length) { res.innerHTML = `<div class="gs-empty">${ic('search')}<span>Nichts gefunden für „${esc(q.value.trim())}“.</span></div>`; return; }
+      res.innerHTML = groups.map(([label, icon, items]) => `<div class="gs-group"><div class="gs-gh">${ic(icon)} ${label} <span>${items.length}</span></div>
+        ${items.map((it) => { acts.push(it.act); return `<button type="button" class="gs-item" data-gs="${acts.length - 1}">
+          <span class="gs-lead">${it.av ? av(it.av, 'sm') : it.icon ? ic(it.icon) : `<i style="background:${it.dot || '#888'}"></i>`}</span>
+          <span class="gs-main"><b>${it.title}</b>${it.sub ? `<span>${it.sub}</span>` : ''}</span>${ic('arrow', 'icon gs-go')}</button>`; }).join('')}</div>`).join('');
+      $$('[data-gs]', res).forEach((b) => { b.onclick = () => { const a = acts[Number(b.dataset.gs)]; close(); runSearchAction(a); }; b.onmousemove = () => { sel = Number(b.dataset.gs); mark(); }; });
+      mark();
+    };
+    q.oninput = draw;
+    q.onkeydown = (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, acts.length - 1); mark(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); mark(); }
+      else if (e.key === 'Enter' && acts[sel]) { e.preventDefault(); const a = acts[sel]; close(); runSearchAction(a); }
+    };
+    setTimeout(() => q.focus(), 30);
+  }, { cls: 'search-modal' });
+}
+
+// =====================================================================
+// ---------- „Was ist neu seit deinem letzten Besuch?“ ----------
+// Der Zeitpunkt des letzten Besuchs steht im persönlichen „Gesehen“-Eintrag (gilt auf allen Geräten).
+// =====================================================================
+function whatsNew(since) {
+  const me = state.me, other = (who) => who && who !== me;
+  const pn = (id) => state.data.projects.find((p) => p.id === id)?.name || '';
+  const newForMe = state.data.tasks.filter(isNewForMe);
+  const doneByOthers = state.data.tasks.filter((t) => t.status === 'done' && (t.doneAt || 0) > since && other(t.doneBy || t.updatedBy));
+  const createdByOthers = state.data.tasks.filter((t) => (t.createdAt || 0) > since && other(t.createdBy) && !newForMe.includes(t));
+  const notes = (state.data.notes || []).filter((n) => n.createdAt > since && other(n.author));
+  const files = (state.data.files || []).filter((f) => f.createdAt > since && other(f.author));
+  const chans = [...new Set((state.data.messages || []).map((m) => m.channel))].map((ch) => [ch, unreadIn(ch)]).filter(([, n]) => n);
+  const today = todayStr();
+  const mineOpen = state.data.tasks.filter((t) => t.status !== 'done' && (t.assignee === me || t.assignee === ALL) && t.due);
+  const dueToday = mineOpen.filter((t) => t.due === today), overdue = mineOpen.filter((t) => t.due < today);
+  const evToday = (state.data.events || []).filter((e) => e.date === today);
+  const sections = [];
+  const tl = (list) => list.slice(0, 5).map((t) => `<button type="button" class="wn-row" data-wn="task:${t.id}"><i style="background:${STATUS_COLOR[t.status]}"></i><b>${esc(t.title)}</b><span>${esc(pn(t.projectId))}</span></button>`).join('') + (list.length > 5 ? `<div class="wn-more">+ ${list.length - 5} weitere</div>` : '');
+  if (newForMe.length) sections.push(['bolt', `${newForMe.length} neue Aufgabe${newForMe.length > 1 ? 'n' : ''} für dich`, tl(newForMe), 'hot']);
+  if (overdue.length || dueToday.length) sections.push(['clock', [dueToday.length ? `${dueToday.length} heute fällig` : '', overdue.length ? `${overdue.length} überfällig` : ''].filter(Boolean).join(' · '), tl([...overdue, ...dueToday])]);
+  if (evToday.length) sections.push(['cal', `Heute: ${evToday.map((e) => esc(e.title)).join(', ')}`, '']);
+  const nMsg = chans.reduce((a, [, n]) => a + n, 0);
+  if (chans.length) sections.push(['chat', `${nMsg} neue Chat-Nachricht${nMsg > 1 ? 'en' : ''}`, chans.map(([ch, n]) => `<button type="button" class="wn-row" data-wn="chat:${ch}"><i style="background:#fff"></i><b>${ch === 'general' ? 'Ganzes Team' : esc(pn(ch))}</b><span>${n} neu</span></button>`).join('')]);
+  if (doneByOthers.length) sections.push(['check', `${doneByOthers.length} erledigt von den anderen`, doneByOthers.slice(0, 5).map((t) => `<button type="button" class="wn-row" data-wn="task:${t.id}">${av(t.doneBy || t.updatedBy, 'xs')}<b>${esc(t.title)}</b><span>${esc(t.doneBy || t.updatedBy || '')}</span></button>`).join('')]);
+  if (createdByOthers.length) sections.push(['plus', `${createdByOthers.length} neue Aufgabe${createdByOthers.length > 1 ? 'n' : ''} im Team`, tl(createdByOthers)]);
+  if (notes.length) sections.push(['pulse', `${notes.length} Stand-Update${notes.length > 1 ? 's' : ''}`, notes.slice(0, 4).map((n) => `<button type="button" class="wn-row" data-wn="task:${n.taskId}">${av(n.author, 'xs')}<b>${esc(taskById(n.taskId)?.title || '–')}</b><span>${n.progress} %</span></button>`).join('')]);
+  if (files.length) sections.push(['clip', `${files.length} neue Datei${files.length > 1 ? 'en' : ''} an Aufgaben`, '']);
+  return sections;
+}
+function openWhatsNew(since, auto) {
+  const sections = whatsNew(since);
+  if (auto && !sections.some((x) => x[3] === 'hot' || ['chat', 'check', 'plus', 'pulse', 'clip'].includes(x[0]))) return;   // nichts Spannendes -> nicht stören
+  const d = Math.max(0, now() - since), when = d < 36e5 ? `vor ${Math.max(1, Math.round(d / 6e4))} Min.` : d < 864e5 ? `vor ${Math.round(d / 36e5)} Std.` : `vor ${Math.round(d / 864e5)} Tag${Math.round(d / 864e5) > 1 ? 'en' : ''}`;
+  modal(`<h2>${ic('bolt')} Was ist neu?<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <p class="hint" style="margin:6px 0 16px">Seit deinem letzten Besuch (${when})</p>
+    ${sections.length ? `<div class="wn">${sections.map(([icon, head, body, cls]) => `<div class="wn-sec ${cls || ''}"><div class="wn-h">${ic(icon)}<b>${head}</b></div>${body ? `<div class="wn-list">${body}</div>` : ''}</div>`).join('')}</div>`
+      : `<div class="empty" style="padding:26px">Alles ruhig – seitdem ist nichts passiert.</div>`}
+    <div class="actions" style="margin-top:16px"><span class="spacer"></span><button class="btn primary" data-cancel>${ic('check')} Alles klar</button></div>`,
+  (root, close) => {
+    $$('[data-wn]', root).forEach((b) => b.onclick = () => {
+      const [kind, id] = b.dataset.wn.split(':'); close();
+      if (kind === 'task') openTaskById(id);
+      else { state.chatChannel = id === 'general' ? 'general' : 'project'; if (id !== 'general') state.projectId = id; else if (!proj()) state.projectId = state.data.projects[0]?.id; state.view = 'workspace'; state.tab = 'chat'; state.chatAtBottom = true; render(); }
+    });
+  }, { cls: 'wn-modal' });
+}
+// Beim Start: letzten Besuch merken, ggf. Zusammenfassung zeigen
+function startVisit() {
+  if (!state.me || !Array.isArray(state.data.seen)) return;
+  const row = mySeen(), since = Number(row?.lastVisit) || 0;
+  state.lastVisit = since;
+  if (since && now() - since > 30 * 60 * 1000) openWhatsNew(since, true);
+  setLastVisit();
+}
+function setLastVisit() {
+  if (!state.me) return;
+  if (!Array.isArray(state.data.seen)) state.data.seen = [];
+  let row = mySeen();
+  if (!row) { const m = member(state.me); row = { id: 'seen-' + String(m?.id || state.me).replace(/[^\w-]/g, '').slice(0, 60), user: state.me, tasks: {} }; state.data.seen.push(row); }
+  row.lastVisit = now(); touch(row); persist();
+}
+
 async function init() {
   $('#tbMin').onclick = () => api.minimize(); $('#tbMax').onclick = () => api.maximize(); $('#tbClose').onclick = () => api.close();
   if (!api.isDesktop && !api.inDesktopApp) { $('.tb-controls').style.display = 'none'; document.body.classList.add('is-web'); }
@@ -1819,9 +2026,17 @@ async function init() {
   if (d.__migrated) { delete d.__migrated; state.data = (await api.save(state.data)) || state.data; }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'n' && (e.ctrlKey || e.metaKey) && state.view === 'workspace') { e.preventDefault(); openTaskModal(); }
+    if ((e.key || '').toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && state.me && state.data.projects) { e.preventDefault(); openSearch(); }
   });
   setInterval(() => safeRender(), 60000);
   render();
+  startVisit();
+  // Weggehen = Besuch beendet; nach längerer Pause beim Zurückkommen kurz zusammenfassen
+  document.addEventListener('visibilitychange', () => {
+    if (!state.me) return;
+    if (document.visibilityState === 'hidden') setLastVisit();
+    else { const since = Number(mySeen()?.lastVisit) || 0; if (since && now() - since > 2 * 3600 * 1000 && !$('#modalRoot').innerHTML) { openWhatsNew(since, true); setLastVisit(); } }
+  });
   const info = await api.appInfo?.();
   state.info = info || null;
   if (info?.published) toast(`Version ${info.ui} wurde für alle im Team bereitgestellt`, 'bolt');

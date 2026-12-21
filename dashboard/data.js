@@ -186,6 +186,23 @@
       if (error) throw new Error(error.message);
       return data.signedUrl;
     },
+    // ---------- Push-Benachrichtigungen ----------
+    pushKey: async () => {
+      const r = await fetch(`${cfg.supabaseUrl}/functions/v1/nal-push?key`);
+      if (!r.ok) throw new Error('Push-Dienst nicht erreichbar');
+      return (await r.json()).publicKey;
+    },
+    pushSave: async (sub) => {
+      const j = sub.toJSON();
+      const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, sub: j, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' });
+      if (error) throw new Error(error.message);
+    },
+    pushRemove: async (endpoint) => { await sb.from('push_subs').delete().eq('endpoint', endpoint); },
+    pushTest: async () => {
+      const { data, error } = await sb.functions.invoke('nal-push', { body: { test: true } });
+      if (error) throw new Error(error.message);
+      return data;
+    },
     removeFiles: async (paths) => { if (paths.length) await sb.storage.from('nal-files').remove(paths); },
     logout: async () => { await sb.auth.signOut(); localStorage.removeItem('nal-me'); location.reload(); },
     changePassword: async (pw) => { const { error } = await sb.auth.updateUser({ password: pw }); if (error) throw new Error(error.message); },

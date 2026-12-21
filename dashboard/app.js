@@ -602,7 +602,8 @@ function appPanels(cls = 'settings-col') {
         <p class="hint">Alles wird online gespeichert und ist sofort bei allen im Team – am PC und am Handy. Der Passwort-Tresor wird vorher auf deinem Gerät verschlüsselt.</p>
         <div class="field"><label>Angemeldet als</label><div class="path">${esc(api.user?.email || '')}</div></div>
         <div class="row-btns"><button class="btn" id="changePw">${ic('key')} Passwort ändern</button><button class="btn danger" id="logout">${ic('back')} Abmelden</button></div>
-      </div>` : `<div class="glass panel"><div class="panel-h" style="padding:0">${ic('folder')}<h3>Gemeinsamer Ordner (SharePoint)</h3></div>
+      </div>
+      <div class="glass panel"><div class="panel-h" style="padding:0">${ic('bolt')}<h3>Push-Benachrichtigungen</h3></div><div id="pushPanel"><p class="hint">Prüfe …</p></div></div>` : `<div class="glass panel"><div class="panel-h" style="padding:0">${ic('folder')}<h3>Gemeinsamer Ordner (SharePoint)</h3></div>
         <p class="hint">Damit alle im Team dieselben Aufgaben sehen, wählt <b>jeder</b> denselben geteilten Ordner – am besten einen SharePoint-Ordner, der über OneDrive mit dem PC synchronisiert ist. Dort liegen eure Aufgaben (<b>nl-portal-data.json</b>) und die aktuelle App-Version (<b>nl-portal-app</b>). Änderungen der anderen kommen nach ein paar Sekunden an, neue Versionen automatisch beim Start.</p>
         <div class="field"><label>Aktueller Speicherort</label><div class="path">${esc(s.dataDir || '')}</div></div>
         <div class="row-btns"><button class="btn primary" id="chooseFolder">${ic('folder')} Geteilten Ordner wählen</button>
@@ -621,7 +622,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.4.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.5.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -639,6 +640,7 @@ function viewAppSettings() {
 
 function bindAppSettings() {
   if ($('#logout')) $('#logout').onclick = () => api.logout();
+  drawPushPanel();
   if ($('#changePw')) $('#changePw').onclick = () => modal(`<h2>Passwort ändern<button class="icon-btn" data-close>${ic('x')}</button></h2>
     <form class="form" id="cpForm"><div class="field"><label>Neues Passwort</label><input class="input" type="password" id="cp1" autocomplete="new-password" minlength="10"></div>
     <div class="field"><label>Wiederholen</label><input class="input" type="password" id="cp2" autocomplete="new-password"></div>
@@ -2008,6 +2010,84 @@ function setLastVisit() {
   row.lastVisit = now(); touch(row); persist();
 }
 
+// =====================================================================
+// ---------- Push-Benachrichtigungen (auch wenn NAL geschlossen ist) ----------
+// =====================================================================
+const closeModals = () => { const b = $('#modalRoot [data-close]'); if (b) b.click(); if ($('#modalRoot [data-close]')) $('#modalRoot').innerHTML = ''; };
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!api.pushKey;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let swReg = null;
+async function swReady() {
+  if (!('serviceWorker' in navigator)) return null;
+  if (!swReg) swReg = await navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' });
+  await navigator.serviceWorker.ready;
+  return swReg;
+}
+const b64ToBytes = (b64) => { const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+async function pushState() {
+  if (!pushSupported()) return isIOS() && !isStandalone() ? 'ios-install' : 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await swReady().catch(() => null);
+  const sub = reg && (await reg.pushManager.getSubscription().catch(() => null));
+  return sub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+async function enablePush() {
+  if (!pushSupported()) throw new Error(isIOS() ? 'Auf dem iPhone geht das nur, wenn NAL auf dem Home-Bildschirm installiert ist.' : 'Dieser Browser unterstützt keine Push-Benachrichtigungen.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Benachrichtigungen wurden nicht erlaubt.');
+  const reg = await swReady();
+  let sub = await reg.pushManager.getSubscription();
+  const key = await api.pushKey();
+  if (sub) {   // altes Abo mit anderem Schlüssel ersetzen
+    const old = sub.options?.applicationServerKey;
+    if (old && btoa(String.fromCharCode(...new Uint8Array(old))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== key) { await sub.unsubscribe(); sub = null; }
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  await api.pushSave(sub);
+  try { localStorage.setItem('nal-push-asked', '1'); } catch {}
+}
+async function disablePush() {
+  const reg = await swReady().catch(() => null);
+  const sub = reg && (await reg.pushManager.getSubscription());
+  if (sub) { await api.pushRemove(sub.endpoint).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+}
+async function drawPushPanel() {
+  const el = $('#pushPanel'); if (!el) return;
+  const st = await pushState();
+  const txt = { on: ['ok', 'Aktiv auf diesem Gerät – du bekommst neue Aufgaben und Chat-Nachrichten, auch wenn NAL zu ist.'],
+    off: ['', 'Aus. Aktiviere es, damit du neue Aufgaben und Nachrichten sofort aufs Handy oder den PC bekommst.'],
+    denied: ['bad', 'Blockiert. Erlaube Benachrichtigungen für glitchworks.de in den Browser- bzw. Handy-Einstellungen und lade die Seite neu.'],
+    'ios-install': ['', 'Auf dem iPhone: in Safari auf „Teilen“ → „Zum Home-Bildschirm“ tippen, NAL von dort öffnen und hier aktivieren.'],
+    unsupported: ['bad', 'Dieser Browser kann keine Push-Benachrichtigungen. Am besten Chrome, Edge, Firefox oder Safari nehmen.'] }[st];
+  el.innerHTML = `<p class="hint push-st ${txt[0]}">${txt[1]}</p>
+    <div class="row-btns">${st === 'on' ? `<button class="btn" id="pushTest">${ic('bolt')} Test senden</button><button class="btn ghost" id="pushOff">Ausschalten</button>`
+      : st === 'off' ? `<button class="btn primary" id="pushOn">${ic('bolt')} Push aktivieren</button>` : ''}</div>`;
+  const busy = (b, t) => { b.disabled = true; b.innerHTML = `<span class="spin"></span> ${t}`; };
+  if ($('#pushOn')) $('#pushOn').onclick = async (e) => { busy(e.currentTarget, 'Aktiviere …'); try { await enablePush(); toast('Push-Benachrichtigungen sind an', 'bolt'); } catch (err) { toast(err.message, 'alert'); } drawPushPanel(); };
+  if ($('#pushOff')) $('#pushOff').onclick = async () => { await disablePush(); toast('Push auf diesem Gerät ausgeschaltet'); drawPushPanel(); };
+  if ($('#pushTest')) $('#pushTest').onclick = async (e) => { busy(e.currentTarget, 'Sende …');
+    try { const r = await api.pushTest(); toast(r?.sent ? 'Test gesendet – gleich sollte eine Benachrichtigung kommen' : 'Kein Gerät gefunden – bitte Push nochmal aktivieren', r?.sent ? 'bolt' : 'alert'); } catch (err) { toast('Test fehlgeschlagen: ' + err.message, 'alert'); }
+    drawPushPanel(); };
+}
+// Einmaliger Hinweis im Hauptmenü
+async function maybeAskPush() {
+  try { if (localStorage.getItem('nal-push-asked')) return; } catch { return; }
+  const st = await pushState();
+  if (st !== 'off' || state.view !== 'projects' || $('#pushAsk')) return;
+  const host = $('.ps-head'); if (!host) return;
+  host.insertAdjacentHTML('afterend', `<div class="glass push-ask" id="pushAsk">${ic('bolt')}<div><b>Benachrichtigungen aufs Handy?</b><span>Neue Aufgaben und Chat-Nachrichten sofort bekommen – auch wenn NAL zu ist.</span></div>
+    <button class="btn primary" id="pushAskYes">Aktivieren</button><button class="icon-btn" id="pushAskNo" title="Nicht jetzt">${ic('x')}</button></div>`);
+  const done = () => { try { localStorage.setItem('nal-push-asked', '1'); } catch {} $('#pushAsk')?.remove(); };
+  $('#pushAskNo').onclick = done;
+  $('#pushAskYes').onclick = async () => { try { await enablePush(); toast('Push-Benachrichtigungen sind an', 'bolt'); } catch (err) { toast(err.message, 'alert'); } done(); };
+}
+// Antippen einer Benachrichtigung -> passende Stelle öffnen
+function openFromLink(open) {
+  if (!open || !/^(task|msg):[\w-]{1,80}$/.test(open) || !state.me) return;
+  setTimeout(() => runSearchAction(open), 150);
+}
+
 async function init() {
   $('#tbMin').onclick = () => api.minimize(); $('#tbMax').onclick = () => api.maximize(); $('#tbClose').onclick = () => api.close();
   if (!api.isDesktop && !api.inDesktopApp) { $('.tb-controls').style.display = 'none'; document.body.classList.add('is-web'); }
@@ -2031,6 +2111,14 @@ async function init() {
   setInterval(() => safeRender(), 60000);
   render();
   startVisit();
+  if (api.isWeb && 'serviceWorker' in navigator) {
+    swReady().catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.nalOpen) { closeModals(); openFromLink(e.data.nalOpen); } });
+    const m = location.hash.match(/^#open=(.+)$/);
+    if (m) { history.replaceState(null, '', location.pathname + location.search); closeModals(); openFromLink(decodeURIComponent(m[1])); }
+    else setTimeout(maybeAskPush, 1500);
+    window.addEventListener('hashchange', () => { const h = location.hash.match(/^#open=(.+)$/); if (h) { history.replaceState(null, '', location.pathname + location.search); closeModals(); openFromLink(decodeURIComponent(h[1])); } });
+  }
   // Weggehen = Besuch beendet; nach längerer Pause beim Zurückkommen kurz zusammenfassen
   document.addEventListener('visibilitychange', () => {
     if (!state.me) return;

@@ -86,3 +86,8 @@ on conflict (id) do update set public = false, file_size_limit = 26214400;
 create policy nal_files_select on storage.objects for select to authenticated using (bucket_id = 'nal-files' and (select private.is_member()));
 create policy nal_files_insert on storage.objects for insert to authenticated with check (bucket_id = 'nal-files' and (select private.is_member()));
 create policy nal_files_delete on storage.objects for delete to authenticated using (bucket_id = 'nal-files' and (select private.is_member()));
+
+-- Push-Benachrichtigungen (21.12.2026): Abos pro Gerät, Auslöser -> Edge Function "nal-push"
+-- (vollständige Definition siehe Migration "nal_push"; Funktion: supabase/functions/nal-push/index.ts)
+-- Tabellen: public.push_subs (RLS: nur eigene E-Mail), private.push_config (Server-Geheimnis + VAPID, nur Server)
+-- Auslöser: items_push -> private.push_hook() bei neuer Chat-Nachricht oder neu zugeteilter Aufgabe

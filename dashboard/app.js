@@ -314,7 +314,8 @@ function render() {
 }
 function renderInner(app) {
   document.documentElement.style.setProperty('--proj', proj()?.color || '#2fd6e0');
-  $('#tbCrumb').textContent = state.view === 'vault' ? 'Passwort-Tresor' : state.view === 'appsettings' ? 'Einstellungen' : state.view === 'workspace' && proj() ? proj().name : '';
+  if (api.isWeb) drawCrumbs();
+  else $('#tbCrumb').textContent = state.view === 'vault' ? 'Passwort-Tresor' : state.view === 'appsettings' ? 'Einstellungen' : state.view === 'workspace' && proj() ? proj().name : '';
   renderSync();
   if (!state.me) { app.innerHTML = viewOnboard(); bindOnboard(); return; }
   if (state.view === 'vault') { app.innerHTML = viewVault(); bindVault(); return; }
@@ -622,7 +623,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.5.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.5.1' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -1033,6 +1034,27 @@ function refreshChat() {
   const tab = $('[data-tab="chat"]');
   if (tab) { $$('.count', tab).forEach((x) => x.remove()); tab.insertAdjacentHTML('beforeend', badge(unreadIn(other))); }
 }
+// Pfad oben links: Glitchworks (Webseite) / NAL (alle Projekte) / Projekt / Bereich – alles anklickbar
+const TAB_NAMES = { overview: 'Übersicht', board: 'Board', calendar: 'Kalender', chat: 'Chat', settings: 'Einstellungen' };
+function drawCrumbs() {
+  const el = $('.tb-left'); if (!el) return;
+  const p = state.view === 'workspace' ? proj() : null;
+  const parts = [
+    `<a class="cr cr-home" href="/" title="Zur Glitchworks-Webseite"><img src="/logo-glitchworks-icon.svg" alt=""><span>Glitchworks</span></a>`,
+    state.me ? `<button type="button" class="cr cr-nal ${state.view === 'projects' ? 'cur' : ''}" data-crumb="projects" title="Alle Projekte"><img src="logo-nal.svg" alt=""><span>NAL</span></button>` : `<span class="cr cur"><img src="logo-nal.svg" alt=""><span>NAL</span></span>`,
+  ];
+  if (p) parts.push(`<button type="button" class="cr ${state.tab === 'overview' ? 'cur' : ''}" data-crumb="project" title="Projekt-Übersicht">${esc(p.name)}</button>`);
+  if (p && state.tab !== 'overview') parts.push(`<span class="cr cur">${TAB_NAMES[state.tab] || ''}</span>`);
+  if (state.view === 'vault') parts.push(`<span class="cr cur">Passwort-Tresor</span>`);
+  if (state.view === 'appsettings') parts.push(`<span class="cr cur">Einstellungen</span>`);
+  el.innerHTML = `<nav class="crumbs" aria-label="Pfad">${parts.join('<span class="cr-sep">/</span>')}</nav>`;
+  $$('[data-crumb]', el).forEach((b) => b.onclick = () => {
+    if (b.dataset.crumb === 'projects') { state.view = 'projects'; state.search = ''; }
+    else { state.view = 'workspace'; state.tab = 'overview'; }
+    render();
+  });
+}
+
 function openTaskById(id) {
   const t = taskById(id);
   if (!t) return toast('Diese Aufgabe gibt es nicht mehr', 'alert');

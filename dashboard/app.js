@@ -60,6 +60,7 @@ const I = {
   play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/>',
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
   swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
@@ -152,7 +153,7 @@ function seed() {
 function migrate(d) {
   d.deleted = d.deleted || {};
   if (!Array.isArray(d.team)) d.team = [];
-  for (const k of ['events', 'messages', 'notes', 'files', 'seen']) if (!Array.isArray(d[k])) d[k] = [];
+  for (const k of ['events', 'messages', 'notes', 'files', 'seen', 'config']) if (!Array.isArray(d[k])) d[k] = [];
   // Feste IDs: alle PCs erzeugen dieselben Standard-Mitglieder -> kein Doppeln beim Sync
   for (const m of DEFAULT_TEAM) if (!d.team.some((x) => x.id === m.id) && !d.deleted[m.id]) { d.team.push({ ...m, createdAt: 1, updatedAt: 1 }); d.__migrated = true; }
   d.tasks.forEach((t) => { if (t.assignee === 'Beide') { t.assignee = ALL; t.updatedAt = (t.updatedAt || 0) + 1; d.__migrated = true; } });
@@ -166,7 +167,7 @@ function migrate(d) {
 function mergeData(a, b) {
   const out = { ...a, ...b, version: 1, deleted: { ...(a.deleted || {}) } };
   for (const [id, t] of Object.entries(b.deleted || {})) out.deleted[id] = Math.max(out.deleted[id] || 0, t);
-  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files', 'seen']) {
+  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files', 'seen', 'config']) {
     const map = new Map();
     for (const item of [...(a[key] || []), ...(b[key] || [])]) {
       const cur = map.get(item.id);
@@ -381,7 +382,7 @@ function viewProjects() {
     <div class="ps-head"><div>
       <div class="hello"><button type="button" class="hello-me" id="openProfile2" title="Mein Profil bearbeiten">${av(state.me)}<span>${greet}, ${esc(state.me)}</span><span class="hello-edit">${ic('user')} Profil</span></button></div>
       <h1>Welches <em>Projekt</em> heute?</h1></div>
-      <div class="row-btns"><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
+      <div class="row-btns"><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}${driveBtn()}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
         <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
     </div>
     <div class="ps-grid">${cards}
@@ -397,6 +398,7 @@ function bindProjects() {
     const chat = e.target.closest('[data-open-chat]');
     state.projectId = el.dataset.open; state.view = 'workspace'; state.tab = chat ? 'chat' : 'overview'; state.search = ''; if (chat) state.chatChannel = 'project'; render();
   });
+  bindDrive();
   if ($('#openTeamChat')) $('#openTeamChat').onclick = () => {
     if (!proj()) state.projectId = state.data.projects[0].id;
     state.view = 'workspace'; state.tab = 'chat'; state.chatChannel = 'general'; state.search = ''; render();
@@ -440,6 +442,7 @@ function viewWorkspace() {
       <div class="nav-sec">Team</div>
       <nav class="nav">${PEOPLE_FN().map((x) => `<button data-person="${esc(x)}">${av(x)} ${esc(x)}<span class="count">${forPerson(ts, x).filter((t) => t.status !== 'done').length}</span></button>`).join('')}</nav>
       <div class="sb-foot">
+        ${driveBtn('btn ghost')}
         <button class="btn ghost" id="backProj">${ic('grid')} Alle Projekte</button>
         <div class="me"><button type="button" class="me-btn" id="openProfile" title="Mein Profil bearbeiten">${av(state.me, 'lg')}<div><b>${esc(state.me)}</b><span>${esc(roleOf(state.me) || 'Profil bearbeiten')}</span></div></button><button class="icon-btn" id="switchUser" style="margin-left:auto" title="Benutzer wechseln">${ic('swap')}</button></div>
       </div>
@@ -604,6 +607,10 @@ function appPanels(cls = 'settings-col') {
         <div class="field"><label>Angemeldet als</label><div class="path">${esc(api.user?.email || '')}</div></div>
         <div class="row-btns"><button class="btn" id="changePw">${ic('key')} Passwort ändern</button><button class="btn danger" id="logout">${ic('back')} Abmelden</button></div>
       </div>
+      <div class="glass panel"><div class="panel-h" style="padding:0">${ic('folder')}<h3>Geteilter OneDrive-Ordner</h3></div>
+        <p class="hint">${driveLink() ? 'Verknüpft – alle im Team sehen den Knopf „OneDrive-Ordner“.' : 'Noch nicht verknüpft.'}</p>
+        <div class="row-btns">${driveLink() ? `<a class="btn" href="${esc(driveLink())}" target="_blank" rel="noopener noreferrer">${ic('folder')} Öffnen</a>` : ''}<button class="btn" data-drive-setup>${ic('link')} ${driveLink() ? 'Link ändern' : 'Link einfügen'}</button></div>
+      </div>
       <div class="glass panel"><div class="panel-h" style="padding:0">${ic('bolt')}<h3>Push-Benachrichtigungen</h3></div><div id="pushPanel"><p class="hint">Prüfe …</p></div></div>` : `<div class="glass panel"><div class="panel-h" style="padding:0">${ic('folder')}<h3>Gemeinsamer Ordner (SharePoint)</h3></div>
         <p class="hint">Damit alle im Team dieselben Aufgaben sehen, wählt <b>jeder</b> denselben geteilten Ordner – am besten einen SharePoint-Ordner, der über OneDrive mit dem PC synchronisiert ist. Dort liegen eure Aufgaben (<b>nl-portal-data.json</b>) und die aktuelle App-Version (<b>nl-portal-app</b>). Änderungen der anderen kommen nach ein paar Sekunden an, neue Versionen automatisch beim Start.</p>
         <div class="field"><label>Aktueller Speicherort</label><div class="path">${esc(s.dataDir || '')}</div></div>
@@ -623,7 +630,7 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.5.1' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.5.2' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
@@ -642,6 +649,7 @@ function viewAppSettings() {
 function bindAppSettings() {
   if ($('#logout')) $('#logout').onclick = () => api.logout();
   drawPushPanel();
+  bindDrive();
   if ($('#changePw')) $('#changePw').onclick = () => modal(`<h2>Passwort ändern<button class="icon-btn" data-close>${ic('x')}</button></h2>
     <form class="form" id="cpForm"><div class="field"><label>Neues Passwort</label><input class="input" type="password" id="cp1" autocomplete="new-password" minlength="10"></div>
     <div class="field"><label>Wiederholen</label><input class="input" type="password" id="cp2" autocomplete="new-password"></div>
@@ -681,6 +689,7 @@ function bindAppSettings() {
 function bindWorkspace() {
   const p = proj();
   $('#openSearchW').onclick = openSearch;
+  bindDrive();
   $$('[data-tab]').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; if (state.tab === 'chat') state.chatAtBottom = true; render(); });
   if (state.tab === 'chat') bindChat();
   $$('[data-person]').forEach((b) => b.onclick = () => { state.tab = 'board'; state.boardFilter = b.dataset.person; render(); });
@@ -1034,6 +1043,43 @@ function refreshChat() {
   const tab = $('[data-tab="chat"]');
   if (tab) { $$('.count', tab).forEach((x) => x.remove()); tab.insertAdjacentHTML('beforeend', badge(unreadIn(other))); }
 }
+// ---------- Geteilter OneDrive-Ordner (Link für alle im Team) ----------
+const ONEDRIVE_HOSTS = /(^|\.)(sharepoint\.com|onedrive\.live\.com|onedrive\.com|1drv\.ms)$/i;
+function cleanDriveLink(v) {
+  try { const u = new URL(String(v || '').trim()); return u.protocol === 'https:' && ONEDRIVE_HOSTS.test(u.hostname) ? u.href : ''; } catch { return ''; }
+}
+const driveLink = () => cleanDriveLink((state.data.config || []).find((x) => x.id === 'links')?.onedrive);
+const driveBtn = (cls = 'btn') => driveLink()
+  ? `<a class="${cls}" href="${esc(driveLink())}" target="_blank" rel="noopener noreferrer" title="Geteilten OneDrive-Ordner öffnen">${ic('folder')} OneDrive-Ordner</a>`
+  : `<button type="button" class="${cls}" data-drive-setup title="OneDrive-Link einrichten">${ic('folder')} OneDrive verknüpfen</button>`;
+function openDriveSetup() {
+  const cur = driveLink();
+  modal(`<h2>${ic('folder')} OneDrive-Ordner verknüpfen<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="form">
+      <p class="hint">Füge den Freigabe-Link des Ordners ein, den du mit dem Team geteilt hast. Danach haben alle im Portal einen Knopf „OneDrive-Ordner“.</p>
+      <ol class="steps-mini"><li>OneDrive im Browser öffnen (onedrive.live.com)</li><li>Rechtsklick auf den Ordner → <b>Teilen</b> → <b>Link kopieren</b></li><li>Hier einfügen und speichern</li></ol>
+      <div class="field"><label>Freigabe-Link</label><input class="input" id="driveUrl" placeholder="https://1drv.ms/f/… oder https://…sharepoint.com/…" value="${esc(cur)}"></div>
+      <p class="hint">Öffnen können ihn nur Leute, für die der Ordner in OneDrive freigegeben ist.</p>
+      <div class="actions">${cur ? `<button class="btn danger" id="driveDel">${ic('trash')} Entfernen</button>` : ''}<span class="spacer"></span><button class="btn" data-cancel>Abbrechen</button><button class="btn primary" id="driveSave">${ic('check')} Speichern</button></div>
+    </div>`, (root, close) => {
+    const inp = $('#driveUrl', root); setTimeout(() => inp.focus(), 50);
+    const put = (url) => {
+      if (!Array.isArray(state.data.config)) state.data.config = [];
+      let row = state.data.config.find((x) => x.id === 'links');
+      if (!row) { row = { id: 'links' }; state.data.config.push(row); }
+      row.onedrive = url; touch(row); persist(); close(); render();
+    };
+    $('#driveSave', root).onclick = () => {
+      const url = cleanDriveLink(inp.value);
+      if (!url) { inp.style.borderColor = 'var(--bad)'; return toast('Bitte einen OneDrive- oder SharePoint-Link einfügen (beginnt mit https://)', 'alert'); }
+      put(url); toast('OneDrive-Ordner verknüpft', 'folder');
+    };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') $('#driveSave', root).click(); };
+    if ($('#driveDel', root)) $('#driveDel', root).onclick = () => { put(''); toast('Link entfernt'); };
+  });
+}
+const bindDrive = () => $$('[data-drive-setup]').forEach((b) => b.onclick = openDriveSetup);
+
 // Pfad oben links: Glitchworks (Webseite) / NAL (alle Projekte) / Projekt / Bereich – alles anklickbar
 const TAB_NAMES = { overview: 'Übersicht', board: 'Board', calendar: 'Kalender', chat: 'Chat', settings: 'Einstellungen' };
 function drawCrumbs() {

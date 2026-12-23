@@ -505,3 +505,9 @@ button.cr.cur:hover { background: none; }
   .cr { padding: 4px 5px; max-width: 120px; }
   .cr-home span { display: none; }
 }
+
+/* OneDrive-Link */
+a.btn { text-decoration: none; color: inherit; }
+.sb-foot a.btn, .sb-foot [data-drive-setup] { width: 100%; justify-content: flex-start; }
+.steps-mini { margin: 0 0 4px 18px; padding: 0; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.steps-mini b { color: #fff; }

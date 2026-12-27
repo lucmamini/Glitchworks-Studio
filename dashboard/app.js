@@ -61,6 +61,7 @@ const I = {
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V17h5v-1.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
   swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
@@ -316,10 +317,11 @@ function render() {
 function renderInner(app) {
   document.documentElement.style.setProperty('--proj', proj()?.color || '#2fd6e0');
   if (api.isWeb) drawCrumbs();
-  else $('#tbCrumb').textContent = state.view === 'vault' ? 'Passwort-Tresor' : state.view === 'appsettings' ? 'Einstellungen' : state.view === 'workspace' && proj() ? proj().name : '';
+  else $('#tbCrumb').textContent = state.view === 'ppp' ? 'PPP' : state.view === 'vault' ? 'Passwort-Tresor' : state.view === 'appsettings' ? 'Einstellungen' : state.view === 'workspace' && proj() ? proj().name : '';
   renderSync();
   if (!state.me) { app.innerHTML = viewOnboard(); bindOnboard(); return; }
   if (state.view === 'vault') { app.innerHTML = viewVault(); bindVault(); return; }
+  if (state.view === 'ppp') { app.innerHTML = viewPPP(); bindPPP(); return; }
   if (state.view === 'appsettings') { app.innerHTML = viewAppSettings(); bindAppSettings(); $('#settingsBack').onclick = () => { state.view = 'projects'; render(); }; return; }
   if (state.view === 'projects' || !proj()) { state.view = 'projects'; app.innerHTML = viewProjects(); bindProjects(); return; }
   app.innerHTML = viewWorkspace(); bindWorkspace();
@@ -382,7 +384,7 @@ function viewProjects() {
     <div class="ps-head"><div>
       <div class="hello"><button type="button" class="hello-me" id="openProfile2" title="Mein Profil bearbeiten">${av(state.me)}<span>${greet}, ${esc(state.me)}</span><span class="hello-edit">${ic('user')} Profil</span></button></div>
       <h1>Welches <em>Projekt</em> heute?</h1></div>
-      <div class="row-btns"><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}${driveBtn()}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
+      <div class="row-btns"><button class="btn primary" id="openPPP" title="Pre-Project Planning">${ic('bulb')} PPP</button><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}${driveBtn()}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
         <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
     </div>
     <div class="ps-grid">${cards}
@@ -406,6 +408,7 @@ function bindProjects() {
   $('#newProj').onclick = () => openProjectModal();
   $('#openProfile2').onclick = openProfileModal;
   $('#openSearchP').onclick = openSearch;
+  $('#openPPP').onclick = () => { state.view = 'ppp'; render(); };
   $('#openNews').onclick = () => openWhatsNew(state.lastVisit || now() - 864e5, false);
   if ($('#switchUser')) $('#switchUser').onclick = switchUser;
   $('#openSettings').onclick = () => { state.view = 'appsettings'; render(); };
@@ -630,11 +633,23 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.5.2' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.6.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
 }
+
+// ---------- PPP – Pre-Project Planning (eigener Bereich, Inhalt folgt) ----------
+function viewPPP() {
+  return `<div class="projects-screen">
+    <div class="ps-head"><div>
+      <div class="hello"><button class="btn ghost" id="pppBack" style="padding:6px 10px 6px 6px">${ic('back')} Hauptmenü</button></div>
+      <h1>PPP <span class="ppp-sub">Pre-Project Planning</span></h1></div>
+    </div>
+    <div class="glass panel ppp-empty">${ic('bulb')}<div><b>Hier entsteht die Planung vor dem Projekt.</b><span>Ideen sammeln und durchdenken, bevor daraus ein richtiges Projekt wird.</span></div></div>
+  </div>`;
+}
+function bindPPP() { $('#pppBack').onclick = () => { state.view = 'projects'; render(); }; }
 
 function viewAppSettings() {
   return `<div class="projects-screen">
@@ -1093,6 +1108,7 @@ function drawCrumbs() {
   if (p && state.tab !== 'overview') parts.push(`<span class="cr cur">${TAB_NAMES[state.tab] || ''}</span>`);
   if (state.view === 'vault') parts.push(`<span class="cr cur">Passwort-Tresor</span>`);
   if (state.view === 'appsettings') parts.push(`<span class="cr cur">Einstellungen</span>`);
+  if (state.view === 'ppp') parts.push(`<span class="cr cur">PPP</span>`);
   el.innerHTML = `<nav class="crumbs" aria-label="Pfad">${parts.join('<span class="cr-sep">/</span>')}</nav>`;
   $$('[data-crumb]', el).forEach((b) => b.onclick = () => {
     if (b.dataset.crumb === 'projects') { state.view = 'projects'; state.search = ''; }

@@ -511,3 +511,10 @@ a.btn { text-decoration: none; color: inherit; }
 .sb-foot a.btn, .sb-foot [data-drive-setup] { width: 100%; justify-content: flex-start; }
 .steps-mini { margin: 0 0 4px 18px; padding: 0; color: var(--text-2); font-size: 13px; line-height: 1.7; }
 .steps-mini b { color: #fff; }
+
+/* PPP – Pre-Project Planning */
+.ppp-sub { font-size: .45em; font-weight: 600; color: var(--text-2); letter-spacing: .5px; margin-left: 10px; vertical-align: middle; }
+.ppp-empty { display: flex; align-items: center; gap: 16px; padding: 22px; max-width: 1240px; width: 100%; margin: 0 auto; }
+.ppp-empty > .icon { width: 30px; height: 30px; flex: none; opacity: .8; }
+.ppp-empty > div { display: flex; flex-direction: column; gap: 4px; }
+.ppp-empty span { color: var(--text-2); font-size: 13.5px; }

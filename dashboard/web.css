@@ -599,3 +599,21 @@ a.btn { text-decoration: none; color: inherit; }
 .cl-ver { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .8px; color: var(--text-3); margin: 10px 2px 2px; }
 @keyframes clIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cl-burst, .cl-burst .icon, .cl-item { animation: none; } }
+
+/* Dateien in PPP-Ideen */
+.idea-files { padding: 8px; border-radius: 14px; }
+.idea-files .msg-media, .idea-files .mm-file { width: 100%; }
+.idea-files .msg-media.n1 .mm-img img { max-height: 420px; }
+.idea-file-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.idf-rm { cursor: pointer; }
+.idf-rm.danger-on { border-color: rgba(255,92,122,.6); color: #ffb3c0; }
+.idf-drop { cursor: pointer; }
+.idf-pend { margin-top: 6px; }
+.cl-count { font-size: 11px; padding: 0 7px; border-radius: 99px; background: rgba(255,255,255,.1); margin-left: 4px; }
+.idea-files .msg-media { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)) !important; }
+.idea-files .msg-media > * { grid-column: auto !important; }
+.idea-files .mm-img { aspect-ratio: 1; min-height: 0; }
+.idea-files .mm-img img, .idea-files .msg-media.n1 .mm-img img { object-fit: cover; max-height: none; height: 100%; background: none; }
+.idea-files .mm-vid { grid-column: span 2 !important; }
+.idea-files .mm-vid video { max-height: 240px; }
+.idea-files .msg-media, .idea-files .mm-file { width: 100% !important; max-width: none; }

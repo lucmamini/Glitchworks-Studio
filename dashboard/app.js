@@ -85,7 +85,7 @@ const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId ==
 const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
 const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
-const APP_VERSION = '2.7.2';
+const APP_VERSION = '2.8.0';
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -696,7 +696,7 @@ function ideaCard(x) {
     <div class="ic-top"><b>${esc(x.title)}</b></div>
     <p>${esc((x.description || '').slice(0, 180))}${(x.description || '').length > 180 ? ' …' : ''}</p>
     ${ideaRoute(x)}
-    <div class="ic-foot">${av(x.author, 'xs')}<span>Idee von ${esc(x.author)} · ${ago(x.createdAt)}</span><span class="chip ${wait ? 'new-chip' : ''}">${where}</span></div>
+    <div class="ic-foot">${av(x.author, 'xs')}<span>Idee von ${esc(x.author)} · ${ago(x.createdAt)}</span>${(x.files || []).length ? `<span class="chip">${ic('clip')} ${x.files.length}</span>` : ''}<span class="chip ${wait ? 'new-chip' : ''}">${where}</span></div>
   </button>`;
 }
 function viewPPP() {
@@ -726,23 +726,63 @@ function bindPPP() {
   $$('[data-idea]').forEach((b) => b.onclick = () => openIdea(b.dataset.idea));
   finalizeIdeas();
 }
+// Dateien für eine Idee hochladen (sofort beim Auswählen). Gibt ein kleines Steuer-Objekt zurück.
+function ideaUploader(root, folder, onDone) {
+  const pend = [];   // {tmp, name, size, type, status:'up'|'ok'|'err', id, path, preview}
+  const draw = () => {
+    const el = $('.idf-pend', root); if (!el) return;
+    el.innerHTML = pend.map((f) => `<div class="fchip ${f.status}" data-fchip="${f.tmp}"><span class="fchip-ic">${f.preview ? `<img src="${f.preview}" alt="">` : ic(isVid(f) ? 'play' : 'file')}</span>
+      <span class="fchip-main"><b>${esc(f.name)}</b><small>${f.status === 'up' ? 'wird hochgeladen …' : f.status === 'err' ? 'Fehler beim Hochladen' : fmtSize(f.size)}</small></span>
+      ${f.status === 'up' ? '<span class="spin"></span>' : `<button type="button" class="icon-btn sm" data-unpend="${f.tmp}" title="Entfernen">${ic('x')}</button>`}</div>`).join('');
+    $$('[data-unpend]', el).forEach((b) => b.onclick = () => { const i = pend.findIndex((x) => x.tmp === b.dataset.unpend); if (i < 0) return; const [f] = pend.splice(i, 1); if (f.path) api.removeFiles?.([f.path]).catch(() => {}); if (f.preview) URL.revokeObjectURL(f.preview); draw(); });
+  };
+  const add = (fileList) => {
+    if (!api.uploadFile) return toast('Dateien gehen in der Web-Version (glitchworks.de/dashboard)', 'alert');
+    for (const file of [...fileList]) {
+      if (pend.length >= 20) { toast('Höchstens 20 Dateien auf einmal', 'alert'); break; }
+      if (!file.size) { toast(`„${file.name}“ ist leer`, 'alert'); continue; }
+      if (file.size > FILE_MAX) { toast(`„${file.name}“ ist größer als 25 MB`, 'alert'); continue; }
+      const f = { tmp: uid(), name: (file.name || 'datei').slice(0, 200), size: file.size, type: file.type || '', status: 'up', preview: isImg(file) ? URL.createObjectURL(file) : '' };
+      pend.push(f);
+      api.uploadFile(file, folder).then(({ id, path }) => { f.id = id; f.path = path; f.status = 'ok'; onDone?.(f, pend); })
+        .catch((e) => { f.status = 'err'; toast(e.message || 'Hochladen fehlgeschlagen', 'alert'); }).finally(draw);
+    }
+    draw();
+  };
+  const drop = $('.idf-drop', root), input = $('.idf-input', root);
+  if (drop && input) {
+    drop.onclick = (e) => { if (e.target === drop || drop.contains(e.target)) input.click(); };
+    input.onchange = () => { add(input.files); input.value = ''; };
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer?.files?.length) add(e.dataTransfer.files); };
+  }
+  return { pend, add, busy: () => pend.some((f) => f.status === 'up'), ready: () => pend.filter((f) => f.status === 'ok').map((f) => ({ id: f.id, name: f.name, size: f.size, type: f.type, path: f.path, by: state.me, at: now() })), draw };
+}
+const ideaDropHtml = () => api.uploadFile ? `<div class="field"><label>Dateien (optional)</label>
+  <div class="idf-drop drop" role="button" tabindex="0">${ic('upload')}<span><b>Bilder, Videos oder Dateien hierher ziehen</b> oder tippen zum Auswählen</span><small>max. 25 MB pro Datei · nur fürs Team sichtbar</small></div>
+  <input type="file" class="idf-input" multiple hidden><div class="idf-pend att-row"></div></div>` : '';
+
 function openIdeaNew() {
   const others = PEOPLE_FN().filter((p) => p !== state.me);
   modal(`<h2>${ic('ppp')} Idee einreichen<button class="icon-btn" data-close>${ic('x')}</button></h2>
     <div class="form">
       <div class="field"><label>Überschrift</label><input class="input" id="idTitle" maxlength="${IDEA_TITLE_MAX}" placeholder="z. B. Koop-Spiel in einer verrückten Fabrik"></div>
       <div class="field"><label>Spielbeschreibung</label><textarea class="input" id="idDesc" maxlength="${IDEA_DESC_MAX}" style="min-height:220px" placeholder="Worum geht’s? Spielablauf, Ziel, was macht es besonders, Stil, Plattform …"></textarea></div>
+      ${ideaDropHtml()}
       <p class="hint">Nach dem Abschicken geht die Idee in zufälliger Reihenfolge an ${others.map(esc).join(' und ') || 'die anderen'}.</p>
       <div class="actions"><span class="spacer"></span><button class="btn" data-cancel>Abbrechen</button><button class="btn primary" id="idSend">${ic('send')} Abschicken</button></div>
     </div>`, (root, close) => {
     const t = $('#idTitle', root), d = $('#idDesc', root); setTimeout(() => t.focus(), 50);
-    root.__dirty = () => !!(t.value.trim() || d.value.trim());
+    const newId = uid(), up = ideaUploader(root, 'idea-' + newId);
+    root.__dirty = () => !!(t.value.trim() || d.value.trim() || up.pend.length);
     $('#idSend', root).onclick = () => {
       const title = t.value.trim().slice(0, IDEA_TITLE_MAX), description = d.value.trim().slice(0, IDEA_DESC_MAX);
       if (!title) { t.focus(); t.style.borderColor = 'var(--bad)'; return; }
       if (!description) { d.focus(); d.style.borderColor = 'var(--bad)'; return; }
-      const route = shuffle(others), at = now();
-      const x = { id: uid(), title, description, author: state.me, createdAt: at, route, holder: route[0] || null, status: route.length ? 'review' : 'done',
+      if (up.busy()) return toast('Einen Moment – die Dateien werden noch hochgeladen', 'clock');
+      const route = shuffle(others), at = now(), files = up.ready();
+      const x = { id: newId, title, description, author: state.me, createdAt: at, route, holder: route[0] || null, status: route.length ? 'review' : 'done', files,
         history: [{ id: uid(), at, by: state.me, type: 'created', title, description }, ...(route.length ? [{ id: uid(), at, by: state.me, type: 'passed', to: route[0] }] : [])] };
       touch(x); state.data.ideas.push(x); persist(); close(); render();
       toast(route.length ? `Idee abgeschickt – zuerst ist ${route[0]} dran` : 'Idee eingereicht', 'send');
@@ -751,8 +791,8 @@ function openIdeaNew() {
 }
 function historyHtml(x) {
   const h = (x.history || []).map((e, i) => [e, i]).sort((a, b) => b[0].at - a[0].at || b[1] - a[1]).map(([e]) => e);   // neueste oben, gleiche Zeit: spätere zuerst
-  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'hat zugestimmt', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt' };
-  return h.map((e) => `<div class="hist ${e.type}"><div class="hist-h">${e.type === 'project' ? ic('grid') : av(e.by, 'xs')}<b>${e.type === 'project' ? '' : esc(e.by)}</b><span>${label[e.type] || e.type}${e.type === 'passed' && e.to ? ` an <b>${esc(e.to)}</b>` : ''}</span><time title="${esc(new Date(e.at).toLocaleString('de-DE'))}">${ago(e.at)}</time></div>
+  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'hat zugestimmt', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt', file: 'hat eine Datei angehängt', unfile: 'hat eine Datei entfernt' };
+  return h.map((e) => `<div class="hist ${e.type}"><div class="hist-h">${e.type === 'project' ? ic('grid') : av(e.by, 'xs')}<b>${e.type === 'project' ? '' : esc(e.by)}</b><span>${label[e.type] || e.type}${e.type === 'passed' && e.to ? ` an <b>${esc(e.to)}</b>` : ''}${(e.type === 'file' || e.type === 'unfile') && e.name ? `: <b>${esc(e.name)}</b>` : ''}</span><time title="${esc(new Date(e.at).toLocaleString('de-DE'))}">${ago(e.at)}</time></div>
     ${e.note ? `<div class="hist-note">„${fmtMsg(e.note)}“</div>` : ''}
     ${e.type === 'edited' ? `<details class="hist-diff"><summary>Änderungen ansehen</summary>
       ${e.prevTitle !== e.title ? `<div class="hd-l">Überschrift</div><div class="hd">${wordDiff(e.prevTitle, e.title)}</div>` : ''}
@@ -775,6 +815,10 @@ function openIdea(id) {
         ${ideaRoute(x0)}
         <div class="field"><label>Überschrift</label>${canEdit ? `<input class="input" id="imTitle" maxlength="${IDEA_TITLE_MAX}" value="${esc(x0.title)}">` : `<div class="im-ro im-title">${esc(x0.title)}</div>`}</div>
         <div class="field"><label>Spielbeschreibung</label>${canEdit ? `<textarea class="input" id="imDesc" maxlength="${IDEA_DESC_MAX}" style="min-height:260px">${esc(x0.description)}</textarea>` : `<div class="im-ro">${fmtMsg(x0.description)}</div>`}</div>
+        ${(x0.files || []).length || canEdit ? `<div class="field"><label>Dateien ${(x0.files || []).length ? `<span class="cl-count">${x0.files.length}</span>` : ''}</label>
+          ${(x0.files || []).length ? `<div class="idea-files bubble">${msgMediaHtml(x0)}</div>` : ''}
+          ${canEdit ? `<div class="idea-file-tools">${(x0.files || []).map((f) => `<button type="button" class="chip idf-rm" data-rmfile="${esc(f.id)}" title="Datei entfernen">${ic('x')} ${esc(f.name.length > 28 ? f.name.slice(0, 26) + '…' : f.name)}</button>`).join('')}</div>` : ''}</div>` : ''}
+        ${canEdit ? ideaDropHtml() : ''}
         ${canEdit ? `<div class="field"><label>Notiz für ${next() ? esc(next()) : 'alle'} (optional)</label><input class="input" id="imNote" maxlength="500" placeholder="z. B. „Hab das Ende umgebaut, schau mal drüber“"></div>
           <div class="actions"><button class="btn" id="imSave">${ic('check')} Änderungen speichern</button><span class="spacer"></span>
           <button class="btn primary" id="imPass">${ic('send')} ${next() ? `Weiterschicken an ${esc(next())}` : 'Fertig – zur Abstimmung'}</button></div>`
@@ -785,6 +829,28 @@ function openIdea(id) {
       <aside class="im-side"><h4>${ic('clock')} Änderungsverlauf</h4><div class="hist-list">${historyHtml(x0)}</div></aside>
     </div>`, (root, close) => {
     const tI = $('#imTitle', root), dI = $('#imDesc', root);
+    bindChatRefs($('.idea-files', root) || root.querySelector('.idea-modal'));   // Vorschau, Großansicht, Download
+    if (canEdit) {
+      // Neue Dateien werden sofort an die Idee gehängt (mit Verlaufseintrag) – unabhängig von „Speichern“
+      ideaUploader(root, 'idea-' + id, (f, pend) => {
+        const x = ideaById(id); if (!x || x.holder !== state.me) return;
+        const rec = { id: f.id, name: f.name, size: f.size, type: f.type, path: f.path, by: state.me, at: now() };
+        x.files = [...(x.files || []), rec];
+        x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: 'file', name: f.name }];
+        touch(x); persist();
+        const i = pend.indexOf(f); if (i >= 0) pend.splice(i, 1);
+        if (!pend.length) { const keep = { t: tI.value, d: dI.value }; root.__dirty = null; close(); openIdea(id); const t2 = $('#imTitle'), d2 = $('#imDesc'); if (t2) { t2.value = keep.t; d2.value = keep.d; } }
+      });
+      $$('[data-rmfile]', root).forEach((b) => b.onclick = () => {
+        if (!b.dataset.sure) { b.dataset.sure = 1; b.classList.add('danger-on'); b.innerHTML = `${ic('trash')} Wirklich entfernen?`; return; }
+        const x = ideaById(id); if (!x) return;
+        const f = (x.files || []).find((y) => y.id === b.dataset.rmfile); if (!f) return;
+        x.files = x.files.filter((y) => y.id !== f.id);
+        x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: 'unfile', name: f.name }];
+        touch(x); persist(); api.removeFiles?.([f.path]).catch(() => {});
+        const keep = { t: tI.value, d: dI.value }; root.__dirty = null; close(); openIdea(id); const t2 = $('#imTitle'), d2 = $('#imDesc'); if (t2) { t2.value = keep.t; d2.value = keep.d; }
+      });
+    }
     // Änderungen in die Idee schreiben (mit Verlaufseintrag), gibt true zurück wenn sich etwas geändert hat
     const commit = () => {
       const x = ideaById(id); if (!x || !tI) return false;
@@ -815,6 +881,7 @@ function openIdea(id) {
     };
     if ($('#ideaGoProj', root)) $('#ideaGoProj', root).onclick = () => { const x = ideaById(id); close(); state.projectId = x.projectId; state.view = 'workspace'; state.tab = 'overview'; render(); };
     if ($('#imDel', root)) $('#imDel', root).onclick = () => { close(); confirmModal('Idee zurückziehen?', `„${esc(x0.title)}“ wird für alle entfernt.`, () => {
+      const gone = (ideaById(id)?.files || []).map((f) => f.path).filter(Boolean); if (gone.length) api.removeFiles?.(gone).catch(() => {});
       state.data.deleted[id] = now(); state.data.ideas = state.data.ideas.filter((y) => y.id !== id);
       (state.data.votes || []).filter((v) => v.ideaId === id).forEach((v) => { state.data.deleted[v.id] = now(); });
       state.data.votes = (state.data.votes || []).filter((v) => v.ideaId !== id); persist(); render(); toast('Idee zurückgezogen', 'trash');
@@ -1099,8 +1166,8 @@ function hydrateMedia(scope) {
     } catch { el.dataset.loaded = ''; el.closest('.mm-img, .mm-vid')?.classList.add('broken'); }
   });
 }
-function findMsgFile(key) { const [mid, fid] = key.split(':'); const m = (state.data.messages || []).find((x) => x.id === mid); return m ? { m, f: (m.files || []).find((x) => x.id === fid) } : {}; }
-function openLightbox(key) {
+function findMsgFile(key) { const [mid, fid] = key.split(':'); const m = (state.data.messages || []).find((x) => x.id === mid) || (state.data.ideas || []).find((x) => x.id === mid); return m ? { m, f: (m.files || []).find((x) => x.id === fid) } : {}; }
+function openLightbox(key, onBack) {
   const { m, f } = findMsgFile(key); if (!f) return;
   const imgs = (m.files || []).filter(isImg); let i = Math.max(0, imgs.findIndex((x) => x.id === f.id));
   modal(`<div class="lb-head"><b id="lbName"></b><span class="spacer"></span><button class="icon-btn" id="lbDl" title="Herunterladen">${ic('download')}</button><button class="icon-btn" data-close>${ic('x')}</button></div>
@@ -1111,7 +1178,7 @@ function openLightbox(key) {
     if ($('#lbPrev', root)) { $('#lbPrev', root).onclick = () => { i = (i - 1 + imgs.length) % imgs.length; show(); }; $('#lbNext', root).onclick = () => { i = (i + 1) % imgs.length; show(); }; }
     $('.lb-body', root).onclick = (e) => { if (e.target.classList.contains('lb-body')) root.querySelector('[data-close]').click(); };
     show();
-  }, { cls: 'lightbox' });
+  }, { cls: 'lightbox', onClose: () => onBack?.() });
 }
 async function downloadFile(f) {
   const w = window.open('', '_blank');   // sofort öffnen, sonst blockt der Browser das Fenster
@@ -1183,7 +1250,15 @@ function bindChatRefs(scope) {
     state.data.deleted[id] = now(); state.data.messages = state.data.messages.filter((x) => x.id !== id); persist(); refreshChat();
     const paths = (m?.files || []).map((f) => f.path).filter(Boolean); if (paths.length) api.removeFiles?.(paths).catch(() => {});
   }));
-  $$('[data-lightbox]', scope).forEach((b) => b.onclick = () => openLightbox(b.dataset.lightbox));
+  $$('[data-lightbox]', scope).forEach((b) => b.onclick = () => {
+    const { m } = findMsgFile(b.dataset.lightbox);
+    if (m && ideaById(m.id) && $('.idea-modal')) {   // aus einer Idee heraus: danach zurück in die Idee, Entwurf bleibt
+      const keep = { t: $('#imTitle')?.value, d: $('#imDesc')?.value, n: $('#imNote')?.value };
+      $('#modalRoot').__dirty = null;
+      return openLightbox(b.dataset.lightbox, () => setTimeout(() => { openIdea(m.id); if ($('#imTitle') && keep.t != null) { $('#imTitle').value = keep.t; $('#imDesc').value = keep.d; if ($('#imNote')) $('#imNote').value = keep.n || ''; } }, 0));
+    }
+    openLightbox(b.dataset.lightbox);
+  });
   $$('[data-dlmsgfile]', scope).forEach((b) => b.onclick = () => { const { f } = findMsgFile(b.dataset.dlmsgfile); if (f) downloadFile(f); });
   hydrateMedia(scope);
 }
@@ -2161,6 +2236,7 @@ function searchAll(q) {
   const files = [
     ...(state.data.files || []).filter((f) => hit(f.name, f.author)).map((f) => ({ f, where: taskById(f.taskId)?.title || 'Aufgabe', act: `task:${f.taskId}` })),
     ...(state.data.messages || []).flatMap((m) => (m.files || []).filter((f) => hit(f.name)).map((f) => ({ f, where: 'Chat · ' + pname(m.channel), act: `msg:${m.id}` }))),
+    ...ideasAll().flatMap((x) => (x.files || []).filter((f) => hit(f.name)).map((f) => ({ f, where: 'PPP · ' + x.title, act: `idea:${x.id}` }))),
   ];
   if (files.length) groups.push(['Dateien', 'clip', files.slice(0, 10).map(({ f, where, act }) => ({ act, title: hl(f.name, words), sub: `${fmtSize(f.size || 0)} · ${esc(where)}`, icon: isImg(f) ? 'image' : isVid(f) ? 'play' : 'file' }))]);
   const evs = (state.data.events || []).filter((e) => hit(e.title, e.note, evType(e)[0])).sort((a, b) => a.date.localeCompare(b.date));
@@ -2278,6 +2354,8 @@ function openWhatsNew(since, auto) {
 // steht im persönlichen „Gesehen“-Eintrag (gilt auf allen Geräten).
 // =====================================================================
 const CHANGELOG = [
+  { v: '2.8.0', date: '27.12.2026', items: [
+    ['clip', 'Dateien in PPP-Ideen', 'Beim Einreichen und Bearbeiten kannst du Bilder, Videos und andere Dateien anhängen (bis 25 MB). Bilder und Videos siehst du direkt als Vorschau.'] ] },
   { v: '2.7.1', date: '27.12.2026', items: [
     ['ppp', 'Eigenes PPP-Logo', 'Drei Pfeile im Kreislauf – einer für jeden von euch. Steht jetzt am PPP-Knopf und im PPP-Bereich.'],
     ['bolt', '„Neu im NAL“', 'Nach jedem Update zeigt dieses Fenster einmal kurz, was neu ist. Später nochmal ansehen: Einstellungen → „Neuigkeiten“.'] ] },

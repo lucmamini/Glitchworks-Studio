@@ -94,6 +94,16 @@ Deno.serve(async (req) => {
         return { title: mentioned ? `${author} hat dich erwähnt · ${where}` : `${author} · ${where}`, body: what, url: `/dashboard/#open=msg:${id}`, tag: `chat-${data.channel}` };
       }));
     }
+    if (kind === "idea") {
+      const title = String(data.title || "Idee").slice(0, 120);
+      if (data.status === "review" && data.holder) {
+        const e = emailOf(String(data.holder));
+        return json(await sendTo(e ? [e] : [], () => ({ title: "PPP: Eine Idee ist jetzt bei dir", body: `${title} – Idee von ${data.author}`, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
+      }
+      if (data.status === "done") return json(await sendTo(team.map((m: any) => m.email.toLowerCase()), () => ({ title: "PPP fertig – bitte abstimmen", body: title, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
+      if (data.status === "project") return json(await sendTo(team.map((m: any) => m.email.toLowerCase()), () => ({ title: "Neues Projekt aus PPP 🎉", body: title, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
+      return json({ sent: 0 });
+    }
     if (kind === "task") {
       if (data.status === "done") return json({ sent: 0 });
       const by = String(data.assignedBy || data.createdBy || data.updatedBy || "");

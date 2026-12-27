@@ -154,7 +154,7 @@ function seed() {
 function migrate(d) {
   d.deleted = d.deleted || {};
   if (!Array.isArray(d.team)) d.team = [];
-  for (const k of ['events', 'messages', 'notes', 'files', 'seen', 'config']) if (!Array.isArray(d[k])) d[k] = [];
+  for (const k of ['events', 'messages', 'notes', 'files', 'seen', 'config', 'ideas', 'votes']) if (!Array.isArray(d[k])) d[k] = [];
   // Feste IDs: alle PCs erzeugen dieselben Standard-Mitglieder -> kein Doppeln beim Sync
   for (const m of DEFAULT_TEAM) if (!d.team.some((x) => x.id === m.id) && !d.deleted[m.id]) { d.team.push({ ...m, createdAt: 1, updatedAt: 1 }); d.__migrated = true; }
   d.tasks.forEach((t) => { if (t.assignee === 'Beide') { t.assignee = ALL; t.updatedAt = (t.updatedAt || 0) + 1; d.__migrated = true; } });
@@ -168,7 +168,7 @@ function migrate(d) {
 function mergeData(a, b) {
   const out = { ...a, ...b, version: 1, deleted: { ...(a.deleted || {}) } };
   for (const [id, t] of Object.entries(b.deleted || {})) out.deleted[id] = Math.max(out.deleted[id] || 0, t);
-  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files', 'seen', 'config']) {
+  for (const key of ['team', 'projects', 'tasks', 'events', 'messages', 'notes', 'files', 'seen', 'config', 'ideas', 'votes']) {
     const map = new Map();
     for (const item of [...(a[key] || []), ...(b[key] || [])]) {
       const cur = map.get(item.id);
@@ -219,8 +219,15 @@ api.onDataChanged((d) => {
   const beforeAssign = new Map(state.data.tasks.map((t) => [t.id, (t.assignedAt || 0) + '|' + t.assignee]));
   const beforeMsg = new Set((state.data.messages || []).map((m) => m.id));
   const beforeNote = new Set((state.data.notes || []).map((n) => n.id));
+  const beforeIdea = new Map((state.data.ideas || []).map((x) => [x.id, x.status + '|' + x.holder]));
   state.data = incoming;
   notifyIncoming(incoming, beforeMsg, beforeNote);
+  for (const x of incoming.ideas || []) {
+    if (beforeIdea.get(x.id) === x.status + '|' + x.holder) continue;
+    if (x.status === 'review' && x.holder === state.me) toast(`PPP: „${x.title}“ ist jetzt bei dir`, 'bulb');
+    else if (x.status === 'done' && beforeIdea.has(x.id)) toast(`PPP fertig: „${x.title}“ – bitte abstimmen`, 'check');
+  }
+  setTimeout(finalizeIdeas, 0);
   refreshChat();
   try { $('#modalRoot').__refresh?.(); } catch {}
   // neu angelegt ODER dir neu zugeteilt
@@ -384,7 +391,7 @@ function viewProjects() {
     <div class="ps-head"><div>
       <div class="hello"><button type="button" class="hello-me" id="openProfile2" title="Mein Profil bearbeiten">${av(state.me)}<span>${greet}, ${esc(state.me)}</span><span class="hello-edit">${ic('user')} Profil</span></button></div>
       <h1>Welches <em>Projekt</em> heute?</h1></div>
-      <div class="row-btns"><button class="btn primary" id="openPPP" title="Pre-Project Planning">${ic('bulb')} PPP</button><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}${driveBtn()}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
+      <div class="row-btns"><button class="btn primary" id="openPPP" title="Pre-Project Planning">${ic('bulb')} PPP ${badge(pppBadgeCount())}</button><button class="btn" id="openSearchP" title="Alles durchsuchen (Strg+K)">${ic('search')} Suchen</button><button class="btn" id="openNews">${ic('bolt')} Was ist neu?</button>${state.data.projects.length ? `<button class="btn" id="openTeamChat">${ic('chat')} Team-Chat ${badge(unreadIn('general'))}</button>` : ''}${driveBtn()}<button class="btn" id="openVault">${ic('lock')} Passwort-Tresor</button>${api.isWeb ? '' : `<button class="btn" id="switchUser">${ic('swap')} Benutzer wechseln</button>`}
         <button class="btn" id="openSettings">${ic('gear')} Einstellungen</button></div>
     </div>
     <div class="ps-grid">${cards}
@@ -633,23 +640,200 @@ function appPanels(cls = 'settings-col') {
           ${m.name !== state.me ? `<button class="icon-btn" data-rm-member="${m.id}" title="Aus dem Team entfernen">${ic('trash')}</button>` : '<span class="chip">Du</span>'}</div>`).join('')}</div>
         <div class="row-btns"><input class="input" id="newMember" placeholder="Name, z. B. Alex" style="flex:1"><button class="btn primary" id="addMember">${ic('plus')} Hinzufügen</button></div>
         <p class="hint">Das Team gilt für alle Projekte${api.isWeb ? '. Wer du bist, legt dein Login fest – die E-Mails sind fest hinterlegt.' : ' und wird über den geteilten Ordner mit allen synchronisiert.'}</p>
-        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.6.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
+        <div class="team-row">${ic('bolt')}<div><b>NAL ${api.isWeb ? '2.7.0' : esc(state.info?.ui || '')}</b><div class="hint">${api.isWeb ? 'Web-Version · immer automatisch aktuell' : state.info ? (state.info.source === 'shared' ? 'Geladen aus dem geteilten Ordner' : state.info.shared ? 'Aktuellste Version – im geteilten Ordner für alle bereitgestellt' : 'Lokale Version – Updates kommen, sobald ein geteilter Ordner verbunden ist') : 'Browser-Vorschau'} ${api.isWeb ? '' : ` · Start-App ${esc(state.info?.shell || '–')}`}</div></div>
           ${api.reload ? `<button class="btn" id="checkUpd" style="margin-left:auto">Nach Updates suchen</button>` : ''}</div>
       </div>
     </div>`;
 }
 
-// ---------- PPP – Pre-Project Planning (eigener Bereich, Inhalt folgt) ----------
+// =====================================================================
+// ---------- PPP – Pre-Project Planning ----------
+// Idee einreichen -> geht in zufälliger Reihenfolge an die anderen -> jeder darf ändern und weiterschicken
+// -> „Fertig mit PPP“ -> alle stimmen zu -> wird automatisch ein Projekt.
+// Zustimmungen sind eigene Einträge (kind 'vote'), damit gleichzeitiges Zustimmen nie verloren geht.
+// =====================================================================
+const IDEA_TITLE_MAX = 120, IDEA_DESC_MAX = 20000;
+const ideasAll = () => (state.data.ideas || []).filter((x) => x && x.id);
+const ideaById = (id) => ideasAll().find((x) => x.id === id);
+const votesOf = (id) => (state.data.votes || []).filter((v) => v.ideaId === id && v.yes);
+const hasVoted = (id, who) => votesOf(id).some((v) => v.user === who);
+const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const ideaWaitingForMe = (x) => (x.status === 'review' && x.holder === state.me) || (x.status === 'done' && !hasVoted(x.id, state.me));
+const pppBadgeCount = () => ideasAll().filter(ideaWaitingForMe).length;
+
+// Wort-genaue Gegenüberstellung vorher/nachher (für den Änderungsverlauf)
+function wordDiff(a, b) {
+  const A = String(a || '').split(/(\s+)/), B = String(b || '').split(/(\s+)/);
+  if (A.length * B.length > 4e6) return `<del>${esc(a)}</del><ins>${esc(b)}</ins>`;   // sehr lange Texte: einfach beide zeigen
+  const n = A.length, m = B.length, L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, out = '';
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out += esc(A[i]); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { out += `<del>${esc(A[i])}</del>`; i++; }
+    else { out += `<ins>${esc(B[j])}</ins>`; j++; }
+  }
+  while (i < n) out += `<del>${esc(A[i++])}</del>`;
+  while (j < m) out += `<ins>${esc(B[j++])}</ins>`;
+  return out;
+}
+function ideaRoute(x) {
+  const route = [x.author, ...(x.route || [])];
+  const idx = x.status === 'review' ? (x.route || []).indexOf(x.holder) : (x.route || []).length;
+  return `<div class="idea-route">${route.map((p, k) => {
+    const st = k === 0 ? 'done' : k - 1 < idx ? 'done' : k - 1 === idx && x.status === 'review' ? 'now' : 'todo';
+    return `<span class="ir-step ${st}" title="${k === 0 ? 'Idee von ' : st === 'now' ? 'Gerade bei ' : st === 'done' ? 'Bearbeitet von ' : 'Danach: '}${esc(p)}">${av(p, 'sm')}${st === 'done' ? `<i>${ic('check')}</i>` : ''}</span>`;
+  }).join(`<span class="ir-line"></span>`)}<span class="ir-line"></span><span class="ir-step ${x.status === 'done' || x.status === 'project' ? 'now' : 'todo'} ir-end" title="Abstimmung">${ic('check')}</span></div>`;
+}
+function ideaCard(x) {
+  const votes = votesOf(x.id), wait = ideaWaitingForMe(x);
+  const where = x.status === 'review' ? (x.holder === state.me ? 'Bei dir – du bist dran' : `Gerade bei ${esc(x.holder)}`)
+    : x.status === 'done' ? `Abstimmung: ${votes.length}/${PEOPLE_FN().length}` : x.status === 'project' ? 'Ist jetzt ein Projekt' : '';
+  return `<button type="button" class="glass idea-card ${wait ? 'mine' : ''} st-${x.status}" data-idea="${x.id}">
+    ${wait ? '<span class="pc-dot"></span>' : ''}
+    <div class="ic-top"><b>${esc(x.title)}</b></div>
+    <p>${esc((x.description || '').slice(0, 180))}${(x.description || '').length > 180 ? ' …' : ''}</p>
+    ${ideaRoute(x)}
+    <div class="ic-foot">${av(x.author, 'xs')}<span>Idee von ${esc(x.author)} · ${ago(x.createdAt)}</span><span class="chip ${wait ? 'new-chip' : ''}">${where}</span></div>
+  </button>`;
+}
 function viewPPP() {
-  return `<div class="projects-screen">
+  const all = ideasAll().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const mine = all.filter((x) => x.status === 'review' && x.holder === state.me);
+  const moving = all.filter((x) => x.status === 'review' && x.holder !== state.me);
+  const done = all.filter((x) => x.status === 'done');
+  const projects = all.filter((x) => x.status === 'project');
+  const sec = (title, icon, list, empty) => `<div class="ppp-sec"><h3>${ic(icon)} ${title} <span>${list.length}</span></h3>
+    ${list.length ? `<div class="idea-grid">${list.map(ideaCard).join('')}</div>` : `<div class="hint ppp-none">${empty}</div>`}</div>`;
+  return `<div class="projects-screen ppp">
     <div class="ps-head"><div>
       <div class="hello"><button class="btn ghost" id="pppBack" style="padding:6px 10px 6px 6px">${ic('back')} Hauptmenü</button></div>
       <h1>PPP <span class="ppp-sub">Pre-Project Planning</span></h1></div>
+      <div class="row-btns"><button class="btn primary" id="ideaNew">${ic('plus')} Idee einreichen</button></div>
     </div>
-    <div class="glass panel ppp-empty">${ic('bulb')}<div><b>Hier entsteht die Planung vor dem Projekt.</b><span>Ideen sammeln und durchdenken, bevor daraus ein richtiges Projekt wird.</span></div></div>
+    <div class="ppp-how glass">${ic('bulb')}<span><b>So läuft’s:</b> Idee einreichen → geht in zufälliger Reihenfolge an die anderen → jeder kann sie verbessern und weiterschicken → „Fertig mit PPP“ → alle drei stimmen zu → wird ein Projekt.</span></div>
+    ${sec('Bei dir', 'bolt', mine, 'Gerade liegt keine Idee bei dir.')}
+    ${sec('Fertig mit PPP – Abstimmung', 'check', done, 'Noch keine Idee ist durch alle durch.')}
+    ${sec('Unterwegs', 'swap', moving, 'Keine Ideen bei den anderen.')}
+    ${projects.length ? sec('Sind Projekte geworden', 'grid', projects, '') : ''}
   </div>`;
 }
-function bindPPP() { $('#pppBack').onclick = () => { state.view = 'projects'; render(); }; }
+function bindPPP() {
+  $('#pppBack').onclick = () => { state.view = 'projects'; render(); };
+  $('#ideaNew').onclick = () => openIdeaNew();
+  $$('[data-idea]').forEach((b) => b.onclick = () => openIdea(b.dataset.idea));
+  finalizeIdeas();
+}
+function openIdeaNew() {
+  const others = PEOPLE_FN().filter((p) => p !== state.me);
+  modal(`<h2>${ic('bulb')} Idee einreichen<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="form">
+      <div class="field"><label>Überschrift</label><input class="input" id="idTitle" maxlength="${IDEA_TITLE_MAX}" placeholder="z. B. Koop-Spiel in einer verrückten Fabrik"></div>
+      <div class="field"><label>Spielbeschreibung</label><textarea class="input" id="idDesc" maxlength="${IDEA_DESC_MAX}" style="min-height:220px" placeholder="Worum geht’s? Spielablauf, Ziel, was macht es besonders, Stil, Plattform …"></textarea></div>
+      <p class="hint">Nach dem Abschicken geht die Idee in zufälliger Reihenfolge an ${others.map(esc).join(' und ') || 'die anderen'}.</p>
+      <div class="actions"><span class="spacer"></span><button class="btn" data-cancel>Abbrechen</button><button class="btn primary" id="idSend">${ic('send')} Abschicken</button></div>
+    </div>`, (root, close) => {
+    const t = $('#idTitle', root), d = $('#idDesc', root); setTimeout(() => t.focus(), 50);
+    root.__dirty = () => !!(t.value.trim() || d.value.trim());
+    $('#idSend', root).onclick = () => {
+      const title = t.value.trim().slice(0, IDEA_TITLE_MAX), description = d.value.trim().slice(0, IDEA_DESC_MAX);
+      if (!title) { t.focus(); t.style.borderColor = 'var(--bad)'; return; }
+      if (!description) { d.focus(); d.style.borderColor = 'var(--bad)'; return; }
+      const route = shuffle(others), at = now();
+      const x = { id: uid(), title, description, author: state.me, createdAt: at, route, holder: route[0] || null, status: route.length ? 'review' : 'done',
+        history: [{ id: uid(), at, by: state.me, type: 'created', title, description }, ...(route.length ? [{ id: uid(), at, by: state.me, type: 'passed', to: route[0] }] : [])] };
+      touch(x); state.data.ideas.push(x); persist(); close(); render();
+      toast(route.length ? `Idee abgeschickt – zuerst ist ${route[0]} dran` : 'Idee eingereicht', 'send');
+    };
+  }, { isDirty: () => !!$('#modalRoot').__dirty?.(), onClose: () => { $('#modalRoot').__dirty = null; } });
+}
+function historyHtml(x) {
+  const h = (x.history || []).map((e, i) => [e, i]).sort((a, b) => b[0].at - a[0].at || b[1] - a[1]).map(([e]) => e);   // neueste oben, gleiche Zeit: spätere zuerst
+  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'hat zugestimmt', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt' };
+  return h.map((e) => `<div class="hist ${e.type}"><div class="hist-h">${e.type === 'project' ? ic('grid') : av(e.by, 'xs')}<b>${e.type === 'project' ? '' : esc(e.by)}</b><span>${label[e.type] || e.type}${e.type === 'passed' && e.to ? ` an <b>${esc(e.to)}</b>` : ''}</span><time title="${esc(new Date(e.at).toLocaleString('de-DE'))}">${ago(e.at)}</time></div>
+    ${e.note ? `<div class="hist-note">„${fmtMsg(e.note)}“</div>` : ''}
+    ${e.type === 'edited' ? `<details class="hist-diff"><summary>Änderungen ansehen</summary>
+      ${e.prevTitle !== e.title ? `<div class="hd-l">Überschrift</div><div class="hd">${wordDiff(e.prevTitle, e.title)}</div>` : ''}
+      ${e.prevDescription !== e.description ? `<div class="hd-l">Beschreibung</div><div class="hd">${wordDiff(e.prevDescription, e.description)}</div>` : ''}</details>` : ''}
+    ${e.type === 'created' ? `<details class="hist-diff"><summary>Ursprüngliche Fassung</summary><div class="hd-l">${esc(e.title)}</div><div class="hd">${esc(e.description)}</div></details>` : ''}
+  </div>`).join('');
+}
+function openIdea(id) {
+  const x0 = ideaById(id); if (!x0) return toast('Diese Idee gibt es nicht mehr', 'alert');
+  const canEdit = x0.status === 'review' && x0.holder === state.me;
+  const next = () => { const x = ideaById(id), r = x.route || []; return r[r.indexOf(x.holder) + 1] || null; };
+  const team = PEOPLE_FN();
+  const voteBox = (x) => `<div class="vote-box"><div class="vb-h">${ic('check')}<b>Abstimmung</b><span>${votesOf(x.id).length}/${team.length} dafür</span></div>
+    <div class="vb-people">${team.map((p) => `<span class="vb-p ${hasVoted(x.id, p) ? 'yes' : ''}">${av(p, 'sm')}<span>${esc(p)}</span>${hasVoted(x.id, p) ? ic('check') : '<i>offen</i>'}</span>`).join('')}</div>
+    ${x.status === 'done' ? `<button class="btn ${hasVoted(x.id, state.me) ? '' : 'primary'}" id="ideaVote">${hasVoted(x.id, state.me) ? 'Zustimmung zurücknehmen' : `${ic('check')} Ich stimme zu`}</button>` : ''}
+    ${x.status === 'project' && x.projectId ? `<button class="btn primary" id="ideaGoProj">${ic('grid')} Zum Projekt</button>` : ''}</div>`;
+  modal(`<h2>${ic('bulb')} ${canEdit ? 'Idee bearbeiten' : 'Idee'}<button class="icon-btn" data-close>${ic('x')}</button></h2>
+    <div class="idea-modal">
+      <div class="form im-main">
+        ${ideaRoute(x0)}
+        <div class="field"><label>Überschrift</label>${canEdit ? `<input class="input" id="imTitle" maxlength="${IDEA_TITLE_MAX}" value="${esc(x0.title)}">` : `<div class="im-ro im-title">${esc(x0.title)}</div>`}</div>
+        <div class="field"><label>Spielbeschreibung</label>${canEdit ? `<textarea class="input" id="imDesc" maxlength="${IDEA_DESC_MAX}" style="min-height:260px">${esc(x0.description)}</textarea>` : `<div class="im-ro">${fmtMsg(x0.description)}</div>`}</div>
+        ${canEdit ? `<div class="field"><label>Notiz für ${next() ? esc(next()) : 'alle'} (optional)</label><input class="input" id="imNote" maxlength="500" placeholder="z. B. „Hab das Ende umgebaut, schau mal drüber“"></div>
+          <div class="actions"><button class="btn" id="imSave">${ic('check')} Änderungen speichern</button><span class="spacer"></span>
+          <button class="btn primary" id="imPass">${ic('send')} ${next() ? `Weiterschicken an ${esc(next())}` : 'Fertig – zur Abstimmung'}</button></div>`
+          : x0.status === 'review' ? `<p class="hint">Gerade bei <b>${esc(x0.holder)}</b>. Du kannst sie ändern, sobald sie bei dir ist.</p>` : ''}
+        ${x0.status !== 'review' ? voteBox(x0) : ''}
+        ${x0.author === state.me && x0.status !== 'project' ? `<div class="actions" style="margin-top:6px"><button class="btn danger ghost" id="imDel">${ic('trash')} Idee zurückziehen</button></div>` : ''}
+      </div>
+      <aside class="im-side"><h4>${ic('clock')} Änderungsverlauf</h4><div class="hist-list">${historyHtml(x0)}</div></aside>
+    </div>`, (root, close) => {
+    const tI = $('#imTitle', root), dI = $('#imDesc', root);
+    // Änderungen in die Idee schreiben (mit Verlaufseintrag), gibt true zurück wenn sich etwas geändert hat
+    const commit = () => {
+      const x = ideaById(id); if (!x || !tI) return false;
+      if (x.holder !== state.me || x.status !== 'review') { toast('Die Idee ist inzwischen nicht mehr bei dir', 'alert'); close(); render(); return null; }
+      const title = tI.value.trim().slice(0, IDEA_TITLE_MAX), description = dI.value.trim().slice(0, IDEA_DESC_MAX);
+      if (!title || !description) { (title ? dI : tI).style.borderColor = 'var(--bad)'; toast('Überschrift und Beschreibung dürfen nicht leer sein', 'alert'); return null; }
+      if (title === x.title && description === x.description) return false;
+      x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: 'edited', prevTitle: x.title, prevDescription: x.description, title, description }];
+      x.title = title; x.description = description; touch(x); return true;
+    };
+    if (tI) root.__dirty = () => { const x = ideaById(id); return !!x && (tI.value.trim() !== x.title || dI.value.trim() !== x.description); };
+    if ($('#imSave', root)) $('#imSave', root).onclick = () => { const r = commit(); if (r === null) return; if (r) { persist(); toast('Änderungen gespeichert'); close(); openIdea(id); } else toast('Keine Änderungen'); };
+    if ($('#imPass', root)) $('#imPass', root).onclick = () => {
+      const r = commit(); if (r === null) return;
+      const x = ideaById(id), to = next(), note = ($('#imNote', root)?.value || '').trim().slice(0, 500), at = now();
+      if (to) { x.holder = to; x.history = [...x.history, { id: uid(), at, by: state.me, type: 'passed', to, note }]; toast(`Weitergeschickt an ${to}`, 'send'); }
+      else { x.holder = null; x.status = 'done'; x.history = [...x.history, { id: uid(), at, by: state.me, type: 'done', note }]; toast('Fertig mit PPP – jetzt stimmen alle ab', 'check'); }
+      touch(x); persist(); root.__dirty = null; close(); render();
+    };
+    if ($('#ideaVote', root)) $('#ideaVote', root).onclick = () => {
+      const x = ideaById(id); if (!x || x.status !== 'done') return;
+      const vid = `vote-${x.id}-${String(member(state.me)?.id || state.me).replace(/[^\w-]/g, '')}`.slice(0, 80);
+      let v = (state.data.votes || []).find((y) => y.id === vid);
+      if (!v) { v = { id: vid, ideaId: x.id, user: state.me }; state.data.votes.push(v); }
+      v.yes = !v.yes; touch(v);
+      x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: v.yes ? 'vote' : 'unvote' }]; touch(x);
+      persist(); finalizeIdeas(); close(); render(); openIdea(id);
+    };
+    if ($('#ideaGoProj', root)) $('#ideaGoProj', root).onclick = () => { const x = ideaById(id); close(); state.projectId = x.projectId; state.view = 'workspace'; state.tab = 'overview'; render(); };
+    if ($('#imDel', root)) $('#imDel', root).onclick = () => { close(); confirmModal('Idee zurückziehen?', `„${esc(x0.title)}“ wird für alle entfernt.`, () => {
+      state.data.deleted[id] = now(); state.data.ideas = state.data.ideas.filter((y) => y.id !== id);
+      (state.data.votes || []).filter((v) => v.ideaId === id).forEach((v) => { state.data.deleted[v.id] = now(); });
+      state.data.votes = (state.data.votes || []).filter((v) => v.ideaId !== id); persist(); render(); toast('Idee zurückgezogen', 'trash');
+    }); };
+  }, { cls: 'wide', isDirty: () => !!$('#modalRoot').__dirty?.(), onClose: () => { $('#modalRoot').__dirty = null; } });
+}
+// Wenn alle zugestimmt haben: Projekt anlegen (feste ID, damit es auch bei zwei Geräten gleichzeitig nur EIN Projekt wird)
+function finalizeIdeas() {
+  const team = PEOPLE_FN(); let changed = false;
+  for (const x of ideasAll()) {
+    if (x.status !== 'done' || !team.length || !team.every((p) => hasVoted(x.id, p))) continue;
+    const pid = ('pp-' + x.id).slice(0, 80);
+    if (!state.data.projects.some((p) => p.id === pid) && !state.data.deleted[pid]) {
+      const p = { id: pid, name: x.title.slice(0, 60), description: x.description.slice(0, 400), color: COLORS[state.data.projects.length % COLORS.length], logo: '', createdBy: x.author, createdAt: now(), fromIdea: x.id };
+      touch(p); state.data.projects.push(p);
+    }
+    x.status = 'project'; x.projectId = pid; x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: 'project' }]; touch(x); changed = true;
+    toast(`🎉 Alle dafür – „${x.title}“ ist jetzt ein Projekt!`, 'grid');
+  }
+  if (changed) { persist(); safeRender(); }
+}
 
 function viewAppSettings() {
   return `<div class="projects-screen">
@@ -1980,6 +2164,8 @@ function searchAll(q) {
   if (evs.length) groups.push(['Termine', 'cal', evs.slice(0, 8).map((e) => ({ act: `event:${e.id}`, title: hl(e.title, words), sub: `${evType(e)[0]} · ${fmtDate(e.date)}${e.time ? ' · ' + esc(e.time) : ''} · ${e.projectId === '*' ? 'alle Projekte' : esc(pname(e.projectId))}`, dot: evType(e)[1] }))]);
   const notes = (state.data.notes || []).filter((n) => hit(n.text, n.author)).sort((a, b) => b.createdAt - a.createdAt);
   if (notes.length) groups.push(['Stand-Updates', 'pulse', notes.slice(0, 8).map((n) => ({ act: `task:${n.taskId}`, title: hl(n.text, words, 90), sub: `${esc(n.author)} · ${n.progress} % · ${esc(taskById(n.taskId)?.title || 'gelöschte Aufgabe')}`, av: n.author }))]);
+  const ideas = ideasAll().filter((x) => hit(x.title, x.description, x.author));
+  if (ideas.length) groups.push(['Ideen (PPP)', 'bulb', ideas.slice(0, 8).map((x) => ({ act: `idea:${x.id}`, title: hl(x.title, words), sub: `Idee von ${esc(x.author)} · ${x.status === 'review' ? 'bei ' + esc(x.holder) : x.status === 'done' ? 'Abstimmung' : 'Projekt'}${!hit(x.title) ? ' · ' + hl(x.description, words, 70) : ''}`, av: x.author }))]);
   const projs = state.data.projects.filter((p) => hit(p.name, p.description));
   if (projs.length) groups.push(['Projekte', 'grid', projs.map((p) => ({ act: `proj:${p.id}`, title: hl(p.name, words), sub: esc(p.description || ''), dot: p.color }))]);
   return { words, groups };
@@ -1987,6 +2173,7 @@ function searchAll(q) {
 function runSearchAction(act) {
   const [kind, id] = [act.slice(0, act.indexOf(':')), act.slice(act.indexOf(':') + 1)];
   if (kind === 'task') return openTaskById(id);
+  if (kind === 'idea') { state.view = 'ppp'; render(); return openIdea(id); }
   if (kind === 'proj') { state.projectId = id; state.view = 'workspace'; state.tab = 'overview'; state.search = ''; return render(); }
   if (kind === 'event') {
     const e = (state.data.events || []).find((x) => x.id === id); if (!e) return;
@@ -2050,6 +2237,8 @@ function whatsNew(since) {
   const evToday = (state.data.events || []).filter((e) => e.date === today);
   const sections = [];
   const tl = (list) => list.slice(0, 5).map((t) => `<button type="button" class="wn-row" data-wn="task:${t.id}"><i style="background:${STATUS_COLOR[t.status]}"></i><b>${esc(t.title)}</b><span>${esc(pn(t.projectId))}</span></button>`).join('') + (list.length > 5 ? `<div class="wn-more">+ ${list.length - 5} weitere</div>` : '');
+  const ideasMe = ideasAll().filter(ideaWaitingForMe);
+  if (ideasMe.length) sections.push(['bulb', `PPP: ${ideasMe.length} Idee${ideasMe.length > 1 ? 'n warten' : ' wartet'} auf dich`, ideasMe.map((x) => `<button type="button" class="wn-row" data-wn="idea:${x.id}">${av(x.author, 'xs')}<b>${esc(x.title)}</b><span>${x.status === 'done' ? 'abstimmen' : 'bearbeiten'}</span></button>`).join(''), 'hot']);
   if (newForMe.length) sections.push(['bolt', `${newForMe.length} neue Aufgabe${newForMe.length > 1 ? 'n' : ''} für dich`, tl(newForMe), 'hot']);
   if (overdue.length || dueToday.length) sections.push(['clock', [dueToday.length ? `${dueToday.length} heute fällig` : '', overdue.length ? `${overdue.length} überfällig` : ''].filter(Boolean).join(' · '), tl([...overdue, ...dueToday])]);
   if (evToday.length) sections.push(['cal', `Heute: ${evToday.map((e) => esc(e.title)).join(', ')}`, '']);
@@ -2074,6 +2263,7 @@ function openWhatsNew(since, auto) {
     $$('[data-wn]', root).forEach((b) => b.onclick = () => {
       const [kind, id] = b.dataset.wn.split(':'); close();
       if (kind === 'task') openTaskById(id);
+      else if (kind === 'idea') { state.view = 'ppp'; render(); openIdea(id); }
       else { state.chatChannel = id === 'general' ? 'general' : 'project'; if (id !== 'general') state.projectId = id; else if (!proj()) state.projectId = state.data.projects[0]?.id; state.view = 'workspace'; state.tab = 'chat'; state.chatAtBottom = true; render(); }
     });
   }, { cls: 'wn-modal' });
@@ -2168,7 +2358,7 @@ async function maybeAskPush() {
 }
 // Antippen einer Benachrichtigung -> passende Stelle öffnen
 function openFromLink(open) {
-  if (!open || !/^(task|msg):[\w-]{1,80}$/.test(open) || !state.me) return;
+  if (!open || !/^(task|msg|idea):[\w-]{1,80}$/.test(open) || !state.me) return;
   setTimeout(() => runSearchAction(open), 150);
 }
 

@@ -61,7 +61,7 @@ const I = {
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
-  ppp: '<path d="M13.94 4.24A8 8 0 0 1 19.69 14.21"/><path d="M22.78 11.76L19.69 14.21L18.36 10.50"/><path d="M17.75 17.56A8 8 0 0 1 6.25 17.56"/><path d="M6.81 21.46L6.25 17.56L10.12 18.26"/><path d="M4.31 14.21A8 8 0 0 1 10.06 4.24"/><path d="M6.40 2.78L10.06 4.24L7.52 7.24"/>',
+  ppp: '<g transform="rotate(0 12 12)"><path d="M14.847 4.953A7.6 7.6 0 0 1 19.595 12.265"/><path d="M22.194 12.356L18.095 16.540L16.997 12.174Z" style="fill:currentColor;stroke:none"/></g><g transform="rotate(120 12 12)"><path d="M14.847 4.953A7.6 7.6 0 0 1 19.595 12.265"/><path d="M22.194 12.356L18.095 16.540L16.997 12.174Z" style="fill:currentColor;stroke:none"/></g><g transform="rotate(240 12 12)"><path d="M14.847 4.953A7.6 7.6 0 0 1 19.595 12.265"/><path d="M22.194 12.356L18.095 16.540L16.997 12.174Z" style="fill:currentColor;stroke:none"/></g>',
   bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V17h5v-1.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
@@ -85,7 +85,7 @@ const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId ==
 const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
 const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
-const APP_VERSION = '2.7.1';
+const APP_VERSION = '2.7.2';
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -710,7 +710,7 @@ function viewPPP() {
   return `<div class="projects-screen ppp">
     <div class="ps-head"><div>
       <div class="hello"><button class="btn ghost" id="pppBack" style="padding:6px 10px 6px 6px">${ic('back')} Hauptmenü</button></div>
-      <h1 class="ppp-h1"><img class="ppp-logo" src="logo-ppp.svg" alt="">PPP <span class="ppp-sub">Pre-Project Planning</span></h1></div>
+      <h1 class="ppp-h1"><img class="ppp-logo" src="logo-ppp.svg?v=2" alt="">PPP <span class="ppp-sub">Pre-Project Planning</span></h1></div>
       <div class="row-btns"><button class="btn primary" id="ideaNew">${ic('plus')} Idee einreichen</button></div>
     </div>
     <div class="ppp-how glass">${ic('ppp')}<span><b>So läuft’s:</b> Idee einreichen → geht in zufälliger Reihenfolge an die anderen → jeder kann sie verbessern und weiterschicken → „Fertig mit PPP“ → alle drei stimmen zu → wird ein Projekt.</span></div>

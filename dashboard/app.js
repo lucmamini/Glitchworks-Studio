@@ -85,7 +85,7 @@ const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId ==
 const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
 const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.8.1';
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -268,7 +268,7 @@ function matchSearch(t) {
   return [t.title, t.description, t.category, t.assignee].join(' ').toLowerCase().includes(q);
 }
 // ---------- Chat, Stand-Updates, Dateien ----------
-const MSG_MAX = 4000, MAX_ATTACH = 5, MAX_FILES = 10, FILE_MAX = 25 * 1024 * 1024;
+const MSG_MAX = 4000, MAX_ATTACH = 5, MAX_FILES = 10, FILE_MAX = 50 * 1024 * 1024;
 const isImg = (f) => /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i.test(f.type || '');
 const isVid = (f) => /^video\//i.test(f.type || '');
 const chatChannelOf = () => (state.chatChannel === 'general' ? 'general' : state.projectId);
@@ -741,7 +741,7 @@ function ideaUploader(root, folder, onDone) {
     for (const file of [...fileList]) {
       if (pend.length >= 20) { toast('Höchstens 20 Dateien auf einmal', 'alert'); break; }
       if (!file.size) { toast(`„${file.name}“ ist leer`, 'alert'); continue; }
-      if (file.size > FILE_MAX) { toast(`„${file.name}“ ist größer als 25 MB`, 'alert'); continue; }
+      if (file.size > FILE_MAX) { toast(`„${file.name}“ ist größer als 50 MB`, 'alert'); continue; }
       const f = { tmp: uid(), name: (file.name || 'datei').slice(0, 200), size: file.size, type: file.type || '', status: 'up', preview: isImg(file) ? URL.createObjectURL(file) : '' };
       pend.push(f);
       api.uploadFile(file, folder).then(({ id, path }) => { f.id = id; f.path = path; f.status = 'ok'; onDone?.(f, pend); })
@@ -760,7 +760,7 @@ function ideaUploader(root, folder, onDone) {
   return { pend, add, busy: () => pend.some((f) => f.status === 'up'), ready: () => pend.filter((f) => f.status === 'ok').map((f) => ({ id: f.id, name: f.name, size: f.size, type: f.type, path: f.path, by: state.me, at: now() })), draw };
 }
 const ideaDropHtml = () => api.uploadFile ? `<div class="field"><label>Dateien (optional)</label>
-  <div class="idf-drop drop" role="button" tabindex="0">${ic('upload')}<span><b>Bilder, Videos oder Dateien hierher ziehen</b> oder tippen zum Auswählen</span><small>max. 25 MB pro Datei · nur fürs Team sichtbar</small></div>
+  <div class="idf-drop drop" role="button" tabindex="0">${ic('upload')}<span><b>Bilder, Videos oder Dateien hierher ziehen</b> oder tippen zum Auswählen</span><small>max. 50 MB pro Datei · nur fürs Team sichtbar</small></div>
   <input type="file" class="idf-input" multiple hidden><div class="idf-pend att-row"></div></div>` : '';
 
 function openIdeaNew() {
@@ -1210,7 +1210,7 @@ function addChatFiles(ch, fileList) {
   for (const file of [...fileList]) {
     if (list.length >= MAX_FILES) { toast(`Höchstens ${MAX_FILES} Dateien pro Nachricht`, 'alert'); break; }
     if (!file.size) { toast(`„${file.name}“ ist leer`, 'alert'); continue; }
-    if (file.size > FILE_MAX) { toast(`„${file.name}“ ist größer als 25 MB`, 'alert'); continue; }
+    if (file.size > FILE_MAX) { toast(`„${file.name}“ ist größer als 50 MB`, 'alert'); continue; }
     const f = { tmp: uid(), name: file.name || 'datei', size: file.size, type: file.type || '', status: 'up', preview: isImg(file) ? URL.createObjectURL(file) : '' };
     list.push(f);
     api.uploadFile(file, 'chat-' + ch).then(({ id, path }) => { f.id = id; f.path = path; f.status = 'ok'; })
@@ -1835,7 +1835,7 @@ function openTaskModal(task = null, preset = {}) {
       <div class="notes" id="notesList"></div>`}
     </section>
     <section class="tm-sec"><h4>${ic('clip')} Dateien <span class="count" id="fileCount"></span></h4>
-      ${canFiles ? `<label class="drop" id="fileDrop">${ic('upload')}<span><b>Dateien hierher ziehen</b> oder tippen zum Auswählen</span><small>max. 25 MB pro Datei · nur fürs Team sichtbar</small>
+      ${canFiles ? `<label class="drop" id="fileDrop">${ic('upload')}<span><b>Dateien hierher ziehen</b> oder tippen zum Auswählen</span><small>max. 50 MB pro Datei · nur fürs Team sichtbar</small>
         <input type="file" id="fileInput" multiple hidden></label>` : '<p class="hint">Dateien anhängen geht in der Web-Version (glitchworks.de/dashboard).</p>'}
       <div class="files" id="filesList"></div>
     </section>
@@ -1989,7 +1989,7 @@ function openTaskModal(task = null, preset = {}) {
       }
     };
     const addFiles = (fl) => {
-      const files = [...fl].filter((f) => { if (f.size > FILE_MAX) { toast(`„${f.name}“ ist größer als 25 MB`, 'alert'); return false; } if (!f.size) { toast(`„${f.name}“ ist leer`, 'alert'); return false; } return true; });
+      const files = [...fl].filter((f) => { if (f.size > FILE_MAX) { toast(`„${f.name}“ ist größer als 50 MB`, 'alert'); return false; } if (!f.size) { toast(`„${f.name}“ ist leer`, 'alert'); return false; } return true; });
       if (!files.length) return;
       if (isNew) { files.forEach((f) => pendingFiles.push({ id: 'p-' + uid(), name: f.name, size: f.size, type: f.type, file: f })); drawFiles(); return; }
       uploadFor(task.id, files);
@@ -2354,8 +2354,10 @@ function openWhatsNew(since, auto) {
 // steht im persönlichen „Gesehen“-Eintrag (gilt auf allen Geräten).
 // =====================================================================
 const CHANGELOG = [
+  { v: '2.8.1', date: '27.12.2026', items: [
+    ['upload', 'Größere Dateien', 'Dateien dürfen jetzt bis zu 50 MB groß sein – im Chat, an Aufgaben und in PPP-Ideen.'] ] },
   { v: '2.8.0', date: '27.12.2026', items: [
-    ['clip', 'Dateien in PPP-Ideen', 'Beim Einreichen und Bearbeiten kannst du Bilder, Videos und andere Dateien anhängen (bis 25 MB). Bilder und Videos siehst du direkt als Vorschau.'] ] },
+    ['clip', 'Dateien in PPP-Ideen', 'Beim Einreichen und Bearbeiten kannst du Bilder, Videos und andere Dateien anhängen (bis 50 MB). Bilder und Videos siehst du direkt als Vorschau.'] ] },
   { v: '2.7.1', date: '27.12.2026', items: [
     ['ppp', 'Eigenes PPP-Logo', 'Drei Pfeile im Kreislauf – einer für jeden von euch. Steht jetzt am PPP-Knopf und im PPP-Bereich.'],
     ['bolt', '„Neu im NAL“', 'Nach jedem Update zeigt dieses Fenster einmal kurz, was neu ist. Später nochmal ansehen: Einstellungen → „Neuigkeiten“.'] ] },

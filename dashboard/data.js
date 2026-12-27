@@ -173,12 +173,12 @@
     inDesktopApp: !!desktop,
     // ---------- Datei-Anhänge (privater Speicher, nur für Teammitglieder) ----------
     uploadFile: async (file, folder) => {
-      if (file.size > 25 * 1024 * 1024) throw new Error(`„${file.name}“ ist größer als 25 MB.`);
+      if (file.size > 50 * 1024 * 1024) throw new Error(`„${file.name}“ ist größer als 50 MB.`);
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       const safe = file.name.normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-80) || 'datei';
       const path = `${String(folder).replace(/[^\w\-]/g, '')}/${id}-${safe}`;
       const { error } = await sb.storage.from('nal-files').upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
-      if (error) throw new Error(/exceeded|too large|size/i.test(error.message) ? `„${file.name}“ ist zu groß (max. 25 MB).` : error.message);
+      if (error) throw new Error(/exceeded|too large|size/i.test(error.message) ? `„${file.name}“ ist zu groß (max. 50 MB).` : error.message);
       return { id, path };
     },
     fileUrl: async (path, download, seconds = 300) => {

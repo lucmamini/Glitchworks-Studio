@@ -577,3 +577,25 @@ a.btn { text-decoration: none; color: inherit; }
 .vb-p .icon { width: 14px; height: 14px; stroke: #3ee6a8; }
 .vb-p i { font-style: normal; font-size: 11.5px; color: var(--text-3); }
 @media (max-width: 900px) { .idea-modal { grid-template-columns: minmax(0, 1fr); } }
+
+/* PPP-Logo */
+.ppp-h1 { display: flex; align-items: center; gap: 14px; }
+.ppp-logo { width: 52px; height: 52px; flex: none; }
+.ppp-how > .icon { width: 22px; height: 22px; }
+
+/* =================== Neu im NAL =================== */
+.modal.changelog { width: min(600px, 100%); }
+.cl-hero { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.cl-burst { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; flex: none;
+  background: conic-gradient(from 0deg, #4fd1ff, #8e6bff, #ff4f9a, #ffc94d, #3ee6a8, #4fd1ff); animation: clSpin 6s linear infinite; box-shadow: 0 0 30px -6px rgba(142,107,255,.8); }
+.cl-burst .icon { width: 24px; height: 24px; stroke: #fff; animation: clSpin 6s linear infinite reverse; }
+@keyframes clSpin { to { transform: rotate(360deg); } }
+.cl-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
+.cl-item { display: flex; gap: 12px; padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,.05); border: 1px solid var(--stroke); animation: clIn .45s cubic-bezier(.2,.9,.3,1) both; }
+.cl-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: rgba(255,255,255,.08); flex: none; }
+.cl-ic .icon { width: 18px; height: 18px; }
+.cl-item b { font-size: 14.5px; }
+.cl-item p { margin: 3px 0 0; font-size: 13px; color: var(--text-2); line-height: 1.5; }
+.cl-ver { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .8px; color: var(--text-3); margin: 10px 2px 2px; }
+@keyframes clIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cl-burst, .cl-burst .icon, .cl-item { animation: none; } }

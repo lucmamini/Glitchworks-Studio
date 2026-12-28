@@ -617,3 +617,9 @@ a.btn { text-decoration: none; color: inherit; }
 .idea-files .mm-vid { grid-column: span 2 !important; }
 .idea-files .mm-vid video { max-height: 240px; }
 .idea-files .msg-media, .idea-files .mm-file { width: 100% !important; max-width: none; }
+
+/* Bild-Vorschau auf Aufgabenkarten (wie Planner) */
+.task .t-body { min-width: 0; flex: 1; }
+.t-cover { margin: 8px 0 2px; border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.06); border: 1px solid var(--stroke); aspect-ratio: 16 / 9; max-height: 220px; }
+.t-cover img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .25s; }
+.t-cover img[src] { opacity: 1; }

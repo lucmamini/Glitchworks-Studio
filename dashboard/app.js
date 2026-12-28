@@ -85,7 +85,7 @@ const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId ==
 const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
 const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
-const APP_VERSION = '2.8.1';
+const APP_VERSION = '2.9.0';
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -334,6 +334,7 @@ function renderInner(app) {
   if (state.view === 'appsettings') { app.innerHTML = viewAppSettings(); bindAppSettings(); $('#settingsBack').onclick = () => { state.view = 'projects'; render(); }; return; }
   if (state.view === 'projects' || !proj()) { state.view = 'projects'; app.innerHTML = viewProjects(); bindProjects(); return; }
   app.innerHTML = viewWorkspace(); bindWorkspace();
+  hydrateMedia(app);
 }
 
 function renderSync() {
@@ -479,6 +480,7 @@ function taskCard(t, opts = {}) {
     <div class="t-body">
       <div class="t-title">${fresh ? '<span class="new-dot" title="Neu für dich"></span>' : ''}${esc(t.title)}${fresh ? '<span class="new-tag">Neu</span>' : ''}</div>
       ${t.description ? `<div class="t-desc">${esc(t.description)}</div>` : ''}
+      ${coverHtml(t)}
       <div class="t-meta">
         ${showAssignee ? av(t.assignee) : ''}
         <span class="chip ${t.priority}">${ic('flag')} ${PRIO[t.priority]}</span>
@@ -492,6 +494,12 @@ function taskCard(t, opts = {}) {
         ${t.createdBy !== t.assignee ? `<span class="from">von ${t.createdBy}</span>` : ''}
       </div>
     </div></div>`;
+}
+// Wie im Planner: das zuerst angehängte Bild einer Aufgabe als Vorschau auf der Karte
+const coverOf = (t) => { const imgs = filesOf(t.id).filter((f) => isImg(f) && f.path); return imgs[imgs.length - 1] || null; };
+function coverHtml(t) {
+  const f = coverOf(t); if (!f) return '';
+  return `<div class="t-cover"><img data-media="${esc(f.path)}" alt="${esc(f.name)}" loading="lazy" draggable="false"></div>`;
 }
 const emptyBox = (txt) => `<div class="empty">${ic('done')}<br>${txt}</div>`;
 
@@ -1971,7 +1979,7 @@ function openTaskModal(task = null, preset = {}) {
       $$('[data-delfile]', el).forEach((b) => b.onclick = () => {
         if (!b.dataset.sure) { b.dataset.sure = 1; b.classList.add('danger-on'); b.title = 'Nochmal tippen zum Löschen'; toast('Nochmal auf den Papierkorb tippen, um die Datei zu löschen', 'alert'); return; }
         const f = fOf(b.dataset.delfile); if (!f) return;
-        state.data.deleted[f.id] = now(); state.data.files = state.data.files.filter((x) => x.id !== f.id); persist(); drawFiles();
+        state.data.deleted[f.id] = now(); state.data.files = state.data.files.filter((x) => x.id !== f.id); persist(); drawFiles(); render();
         api.removeFiles([f.path]).catch(() => {}); toast('Datei gelöscht', 'trash');
       });
       $$('[data-thumb]', el).forEach(async (img) => { const f = fOf(img.dataset.thumb); if (!f) return; try { img.src = await api.fileUrl(f.path); } catch {} });
@@ -1983,7 +1991,7 @@ function openTaskModal(task = null, preset = {}) {
         try {
           const { id, path } = await api.uploadFile(file, taskId);
           const rec = { id, taskId, name: file.name.slice(0, 200), size: file.size, type: file.type || '', path, author: state.me, createdAt: now() };
-          touch(rec); state.data.files.push(rec); persist();
+          touch(rec); state.data.files.push(rec); persist(); render();
         } catch (e) { toast(e.message || 'Hochladen fehlgeschlagen', 'alert'); }
         uploading.delete(tmp.id); if (root.isConnected) drawFiles();
       }
@@ -2354,6 +2362,8 @@ function openWhatsNew(since, auto) {
 // steht im persönlichen „Gesehen“-Eintrag (gilt auf allen Geräten).
 // =====================================================================
 const CHANGELOG = [
+  { v: '2.9.0', date: '28.12.2026', items: [
+    ['image', 'Bild-Vorschau auf Aufgaben', 'Hängt an einer Aufgabe ein Bild, siehst du das zuerst angehängte direkt auf der Aufgabenkarte – wie im Planner.'] ] },
   { v: '2.8.1', date: '27.12.2026', items: [
     ['upload', 'Größere Dateien', 'Dateien dürfen jetzt bis zu 50 MB groß sein – im Chat, an Aufgaben und in PPP-Ideen.'] ] },
   { v: '2.8.0', date: '27.12.2026', items: [

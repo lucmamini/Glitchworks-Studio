@@ -637,3 +637,6 @@ a.btn { text-decoration: none; color: inherit; }
 .btn.ok-on { background: rgba(62,230,168,.18); border-color: rgba(62,230,168,.6); }
 .hist.veto .hist-h span { color: #ff8a9a; }
 .btn.danger.danger-on { background: rgba(255,92,122,.22); border-color: rgba(255,92,122,.7); }
+
+.ir-step.ir-rev { box-shadow: 0 0 0 2px #ff8a5c; }
+.rev-hint { border-left: 3px solid #ff8a5c; padding-left: 10px; }

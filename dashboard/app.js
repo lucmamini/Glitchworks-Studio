@@ -85,7 +85,7 @@ const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId ==
 const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
 const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.11.0';
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -666,7 +666,10 @@ const IDEA_TITLE_MAX = 120, IDEA_DESC_MAX = 20000;
 const ideasAll = () => (state.data.ideas || []).filter((x) => x && x.id);
 const ideaById = (id) => ideasAll().find((x) => x.id === id);
 // Antwort pro Person: 'yes' (einverstanden), 'no' (nicht einverstanden, mit Begründung) oder null (offen)
-const voteChoice = (v) => v.vote === 'yes' || v.vote === 'no' ? v.vote : v.yes ? 'yes' : null;
+// Abstimmungsrunden: nach einem „nicht einverstanden“ überarbeitet die Person die Idee, danach stimmen alle neu ab.
+// Es zählen nur Antworten aus der aktuellen Runde.
+const ideaRound = (id) => ideaById(id)?.voteRound || 1;
+const voteChoice = (v) => (v.round || 1) !== ideaRound(v.ideaId) ? null : v.vote === 'yes' || v.vote === 'no' ? v.vote : v.yes ? 'yes' : null;
 const voteRow = (id, who) => (state.data.votes || []).find((v) => v.ideaId === id && v.user === who);
 const voteOf = (id, who) => { const v = voteRow(id, who); return v ? voteChoice(v) : null; };
 const votesOf = (id) => (state.data.votes || []).filter((v) => v.ideaId === id && voteChoice(v) === 'yes');
@@ -697,15 +700,15 @@ function wordDiff(a, b) {
 }
 function ideaRoute(x) {
   const route = [x.author, ...(x.route || [])];
-  const idx = x.status === 'review' ? (x.route || []).indexOf(x.holder) : (x.route || []).length;
+  const idx = x.status === 'review' && !x.revise ? (x.route || []).indexOf(x.holder) : (x.route || []).length;
   return `<div class="idea-route">${route.map((p, k) => {
     const st = k === 0 ? 'done' : k - 1 < idx ? 'done' : k - 1 === idx && x.status === 'review' ? 'now' : 'todo';
     return `<span class="ir-step ${st}" title="${k === 0 ? 'Idee von ' : st === 'now' ? 'Gerade bei ' : st === 'done' ? 'Bearbeitet von ' : 'Danach: '}${esc(p)}">${av(p, 'sm')}${st === 'done' ? `<i>${ic('check')}</i>` : ''}</span>`;
-  }).join(`<span class="ir-line"></span>`)}<span class="ir-line"></span><span class="ir-step ${x.status === 'done' || x.status === 'project' ? 'now' : 'todo'} ir-end" title="Abstimmung">${ic('check')}</span></div>`;
+  }).join(`<span class="ir-line"></span>`)}<span class="ir-line"></span>${x.revise && x.status === 'review' ? `<span class="ir-step now ir-rev" title="Überarbeitung durch ${esc(x.holder)}">${av(x.holder, 'sm')}</span><span class="ir-line"></span>` : ''}<span class="ir-step ${x.status === 'done' || x.status === 'project' ? 'now' : 'todo'} ir-end" title="Abstimmung${(x.voteRound || 1) > 1 ? ' – Runde ' + x.voteRound : ''}">${ic('check')}</span></div>`;
 }
 function ideaCard(x) {
   const votes = votesOf(x.id), wait = ideaWaitingForMe(x);
-  const where = x.status === 'review' ? (x.holder === state.me ? 'Bei dir – du bist dran' : `Gerade bei ${esc(x.holder)}`)
+  const where = x.status === 'review' ? (x.revise ? (x.holder === state.me ? 'Du überarbeitest sie' : `${esc(x.holder)} überarbeitet sie`) : x.holder === state.me ? 'Bei dir – du bist dran' : `Gerade bei ${esc(x.holder)}`)
     : x.status === 'done' ? `Abstimmung: ${votes.length}/${PEOPLE_FN().length}${vetosOf(x.id).length ? ` · ${vetosOf(x.id).length} dagegen` : ''}` : x.status === 'project' ? 'Ist jetzt ein Projekt' : '';
   return `<button type="button" class="glass idea-card ${wait ? 'mine' : ''} st-${x.status}" data-idea="${x.id}">
     ${wait ? '<span class="pc-dot"></span>' : ''}
@@ -807,7 +810,7 @@ function openIdeaNew() {
 }
 function historyHtml(x) {
   const h = (x.history || []).map((e, i) => [e, i]).sort((a, b) => b[0].at - a[0].at || b[1] - a[1]).map(([e]) => e);   // neueste oben, gleiche Zeit: spätere zuerst
-  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'ist einverstanden', veto: 'ist nicht einverstanden', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt', file: 'hat eine Datei angehängt', unfile: 'hat eine Datei entfernt' };
+  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'ist einverstanden', veto: 'ist nicht einverstanden – überarbeitet die Idee', reround: 'hat überarbeitet – neue Abstimmungsrunde', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt', file: 'hat eine Datei angehängt', unfile: 'hat eine Datei entfernt' };
   return h.map((e) => `<div class="hist ${e.type}"><div class="hist-h">${e.type === 'project' ? ic('grid') : av(e.by, 'xs')}<b>${e.type === 'project' ? '' : esc(e.by)}</b><span>${label[e.type] || e.type}${e.type === 'passed' && e.to ? ` an <b>${esc(e.to)}</b>` : ''}${(e.type === 'file' || e.type === 'unfile') && e.name ? `: <b>${esc(e.name)}</b>` : ''}</span><time title="${esc(new Date(e.at).toLocaleString('de-DE'))}">${ago(e.at)}</time></div>
     ${e.note ? `<div class="hist-note">„${fmtMsg(e.note)}“</div>` : ''}
     ${e.type === 'edited' ? `<details class="hist-diff"><summary>Änderungen ansehen</summary>
@@ -819,10 +822,10 @@ function historyHtml(x) {
 function openIdea(id) {
   const x0 = ideaById(id); if (!x0) return toast('Diese Idee gibt es nicht mehr', 'alert');
   const canEdit = x0.status === 'review' && x0.holder === state.me;
-  const next = () => { const x = ideaById(id), r = x.route || []; return r[r.indexOf(x.holder) + 1] || null; };
+  const next = () => { const x = ideaById(id), r = x.route || []; return x.revise ? null : r[r.indexOf(x.holder) + 1] || null; };
   const team = PEOPLE_FN();
   const voteBox = (x) => { const mine = voteRow(x.id, state.me), my = voteOf(x.id, state.me);
-    return `<div class="vote-box"><div class="vb-h">${ic('check')}<b>Abstimmung</b><span>${votesOf(x.id).length}/${team.length} einverstanden${vetosOf(x.id).length ? ` · ${vetosOf(x.id).length} dagegen` : ''}</span></div>
+    return `<div class="vote-box"><div class="vb-h">${ic('check')}<b>Abstimmung${(x.voteRound || 1) > 1 ? ` · Runde ${x.voteRound}` : ''}</b><span>${votesOf(x.id).length}/${team.length} einverstanden${vetosOf(x.id).length ? ` · ${vetosOf(x.id).length} dagegen` : ''}</span></div>
     <div class="vb-people">${team.map((p) => { const c = voteOf(x.id, p), r = voteRow(x.id, p);
       return `<div class="vb-row"><span class="vb-p ${c || ''}">${av(p, 'sm')}<span>${esc(p)}</span>${c === 'yes' ? ic('check') : c === 'no' ? ic('x') : '<i>offen</i>'}</span>${c && r?.reason ? `<span class="vb-reason">„${esc(r.reason)}“</span>` : ''}</div>`; }).join('')}</div>
     ${x.status === 'done' ? `<div class="vb-me">
@@ -842,11 +845,11 @@ function openIdea(id) {
           ${(x0.files || []).length ? `<div class="idea-files bubble">${msgMediaHtml(x0)}</div>` : ''}
           ${canEdit ? `<div class="idea-file-tools">${(x0.files || []).map((f) => `<button type="button" class="chip idf-rm" data-rmfile="${esc(f.id)}" title="Datei entfernen">${ic('x')} ${esc(f.name.length > 28 ? f.name.slice(0, 26) + '…' : f.name)}</button>`).join('')}</div>` : ''}</div>` : ''}
         ${canEdit ? ideaDropHtml() : ''}
-        ${canEdit ? `<div class="field"><label>Notiz für ${next() ? esc(next()) : 'alle'} (optional)</label><input class="input" id="imNote" maxlength="500" placeholder="z. B. „Hab das Ende umgebaut, schau mal drüber“"></div>
+        ${canEdit ? `${x0.revise ? `<p class="hint rev-hint">Du warst nicht einverstanden. Überarbeite die Idee so, wie du sie willst – danach stimmen alle in Runde ${x0.voteRound || 1} neu ab.</p>` : ''}<div class="field"><label>Notiz für ${next() ? esc(next()) : 'alle'} (optional)</label><input class="input" id="imNote" maxlength="500" placeholder="z. B. „Hab das Ende umgebaut, schau mal drüber“"></div>
           <div class="actions"><button class="btn" id="imSave">${ic('check')} Änderungen speichern</button><span class="spacer"></span>
-          <button class="btn primary" id="imPass">${ic('send')} ${next() ? `Weiterschicken an ${esc(next())}` : 'Fertig – zur Abstimmung'}</button></div>`
+          <button class="btn primary" id="imPass">${ic('send')} ${next() ? `Weiterschicken an ${esc(next())}` : x0.revise ? 'Überarbeitet – neue Abstimmung starten' : 'Fertig – zur Abstimmung'}</button></div>`
           : x0.status === 'review' ? `<p class="hint">Gerade bei <b>${esc(x0.holder)}</b>. Du kannst sie ändern, sobald sie bei dir ist.</p>` : ''}
-        ${x0.status !== 'review' ? voteBox(x0) : ''}
+        ${x0.status !== 'review' ? voteBox(x0) : x0.revise ? `<p class="hint">In Überarbeitung bei <b>${esc(x0.holder)}</b> nach „nicht einverstanden“. Danach startet Abstimmungsrunde ${x0.voteRound || 1}.</p>` : ''}
         ${canWithdraw(x0) ? `<div class="actions" style="margin-top:6px"><button class="btn danger ghost" id="imDel">${ic('trash')} Idee zurückziehen</button></div>` : ''}
       </div>
       <aside class="im-side"><h4>${ic('clock')} Änderungsverlauf</h4><div class="hist-list">${historyHtml(x0)}</div></aside>
@@ -890,7 +893,7 @@ function openIdea(id) {
       const r = commit(); if (r === null) return;
       const x = ideaById(id), to = next(), note = ($('#imNote', root)?.value || '').trim().slice(0, 500), at = now();
       if (to) { x.holder = to; x.history = [...x.history, { id: uid(), at, by: state.me, type: 'passed', to, note }]; toast(`Weitergeschickt an ${to}`, 'send'); }
-      else { x.holder = null; x.status = 'done'; x.history = [...x.history, { id: uid(), at, by: state.me, type: 'done', note }]; toast('Fertig mit PPP – jetzt stimmen alle ab', 'check'); }
+      else { const re = !!x.revise; x.holder = null; x.status = 'done'; x.revise = false; x.history = [...x.history, { id: uid(), at, by: state.me, type: re ? 'reround' : 'done', note }]; toast(re ? `Runde ${x.voteRound || 1} – jetzt stimmen alle neu ab` : 'Fertig mit PPP – jetzt stimmen alle ab', 'check'); }
       touch(x); persist(); root.__dirty = null; close(); render();
     };
     const castVote = (choice) => {
@@ -901,9 +904,13 @@ function openIdea(id) {
       let v = (state.data.votes || []).find((y) => y.id === vid);
       if (!v) { v = { id: vid, ideaId: x.id, user: state.me }; state.data.votes.push(v); }
       if (voteChoice(v) === choice && (v.reason || '') === reason) return toast('Deine Antwort ist schon gespeichert');
-      v.vote = choice; v.yes = choice === 'yes'; v.reason = reason; v.at = now(); touch(v);
-      x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: choice === 'yes' ? 'vote' : 'veto', note: reason }]; touch(x);
-      persist(); finalizeIdeas(); close(); render(); openIdea(id);
+      v.vote = choice; v.yes = choice === 'yes'; v.reason = reason; v.round = x.voteRound || 1; v.at = now(); touch(v);
+      x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: choice === 'yes' ? 'vote' : 'veto', note: reason, round: x.voteRound || 1 }];
+      if (choice === 'no') {   // Wer nicht einverstanden ist, überarbeitet die Idee – danach neue Runde für alle
+        x.status = 'review'; x.holder = state.me; x.revise = true; x.voteRound = (x.voteRound || 1) + 1;
+        toast('Jetzt bist du dran: Überarbeite die Idee, danach stimmen alle neu ab', 'ppp');
+      }
+      touch(x); persist(); finalizeIdeas(); close(); render(); openIdea(id);
     };
     if ($('#voteYes', root)) $('#voteYes', root).onclick = () => castVote('yes');
     if ($('#voteNo', root)) $('#voteNo', root).onclick = () => castVote('no');
@@ -2383,8 +2390,9 @@ function openWhatsNew(since, auto) {
 // steht im persönlichen „Gesehen“-Eintrag (gilt auf allen Geräten).
 // =====================================================================
 const CHANGELOG = [
-  { v: '2.10.0', date: '30.12.2026', items: [
-    ['ppp', 'Abstimmen mit Begründung', 'Am Ende von PPP gibt es „Ich bin einverstanden“ und „Ich bin nicht einverstanden“. Bei „nicht einverstanden“ musst du begründen, bei „einverstanden“ kannst du. Die Begründungen sehen alle in der Abstimmung und im Verlauf.'],
+  { v: '2.11.0', date: '30.12.2026', items: [
+    ['ppp', 'Abstimmen mit Begründung', 'Am Ende von PPP gibt es „Ich bin einverstanden“ und „Ich bin nicht einverstanden“. Bei „nicht einverstanden“ musst du begründen, bei „einverstanden“ kannst du.'],
+    ['ppp', 'Nicht einverstanden? Dann überarbeiten', 'Wer nicht einverstanden ist, bekommt die Idee zurück und überarbeitet sie so, wie er sie will. Danach startet eine neue Abstimmungsrunde für alle – so lange, bis alle drei einverstanden sind.'],
     ['trash', 'Zurückziehen nur am Anfang', 'Eine Idee kannst du nur zurückziehen, solange noch niemand anderes daran gearbeitet hat.'] ] },
   { v: '2.9.0', date: '28.12.2026', items: [
     ['image', 'Bild-Vorschau auf Aufgaben', 'Hängt an einer Aufgabe ein Bild, siehst du das zuerst angehängte direkt auf der Aufgabenkarte – wie im Planner.'] ] },

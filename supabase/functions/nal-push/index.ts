@@ -96,11 +96,15 @@ Deno.serve(async (req) => {
     }
     if (kind === "idea") {
       const title = String(data.title || "Idee").slice(0, 120);
+      if (data.status === "review" && data.holder && data.revise) {   // jemand war nicht einverstanden und überarbeitet
+        const others = team.filter((m: any) => m.name !== data.holder).map((m: any) => m.email.toLowerCase());
+        return json(await sendTo(others, () => ({ title: `PPP: ${data.holder} ist nicht einverstanden`, body: `${title} – wird überarbeitet, danach neue Abstimmung`, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
+      }
       if (data.status === "review" && data.holder) {
         const e = emailOf(String(data.holder));
         return json(await sendTo(e ? [e] : [], () => ({ title: "PPP: Eine Idee ist jetzt bei dir", body: `${title} – Idee von ${data.author}`, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
       }
-      if (data.status === "done") return json(await sendTo(team.map((m: any) => m.email.toLowerCase()), () => ({ title: "PPP fertig – bitte abstimmen", body: title, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
+      if (data.status === "done") return json(await sendTo(team.map((m: any) => m.email.toLowerCase()), () => ({ title: (data.voteRound || 1) > 1 ? `PPP: neue Abstimmungsrunde ${data.voteRound}` : "PPP fertig – bitte abstimmen", body: title, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
       if (data.status === "project") return json(await sendTo(team.map((m: any) => m.email.toLowerCase()), () => ({ title: "Neues Projekt aus PPP 🎉", body: title, url: `/dashboard/#open=idea:${id}`, tag: `idea-${id}` })));
       return json({ sent: 0 });
     }

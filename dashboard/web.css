@@ -623,3 +623,17 @@ a.btn { text-decoration: none; color: inherit; }
 .t-cover { margin: 8px 0 2px; border-radius: 12px; overflow: hidden; background: rgba(255,255,255,.06); border: 1px solid var(--stroke); aspect-ratio: 16 / 9; max-height: 220px; }
 .t-cover img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .25s; }
 .t-cover img[src] { opacity: 1; }
+
+/* PPP: Abstimmung mit Begründung */
+.vb-people { flex-direction: column; align-items: stretch; }
+.vb-row { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.vb-p.no { border-color: rgba(255,79,106,.6); background: rgba(255,79,106,.1); }
+.vb-p.no .icon { stroke: #ff4f6a; }
+.vb-reason { font-size: 13px; color: var(--text-2); padding-left: 12px; border-left: 2px solid var(--stroke); margin-left: 14px; white-space: pre-wrap; }
+.vb-me { display: flex; flex-direction: column; gap: 8px; }
+.vb-me .actions { flex-wrap: wrap; }
+.vb-req { font-weight: 400; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+.vb-req.bad { color: var(--bad); }
+.btn.ok-on { background: rgba(62,230,168,.18); border-color: rgba(62,230,168,.6); }
+.hist.veto .hist-h span { color: #ff8a9a; }
+.btn.danger.danger-on { background: rgba(255,92,122,.22); border-color: rgba(255,92,122,.7); }

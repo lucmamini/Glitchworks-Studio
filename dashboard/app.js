@@ -85,7 +85,7 @@ const eventsOf = (pid) => (state.data.events || []).filter((e) => e.projectId ==
 const sortEvents = (l) => [...l].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 const nextEvents = (pid, n = 5) => sortEvents(eventsOf(pid).filter((e) => e.date >= todayStr())).slice(0, n);
 const relDay = (ds) => { const n = dayDiff(ds); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`; };
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${I[n] || ''}</svg>`;
 
 // ---------- Helfer ----------
@@ -665,10 +665,18 @@ function appPanels(cls = 'settings-col') {
 const IDEA_TITLE_MAX = 120, IDEA_DESC_MAX = 20000;
 const ideasAll = () => (state.data.ideas || []).filter((x) => x && x.id);
 const ideaById = (id) => ideasAll().find((x) => x.id === id);
-const votesOf = (id) => (state.data.votes || []).filter((v) => v.ideaId === id && v.yes);
-const hasVoted = (id, who) => votesOf(id).some((v) => v.user === who);
+// Antwort pro Person: 'yes' (einverstanden), 'no' (nicht einverstanden, mit Begründung) oder null (offen)
+const voteChoice = (v) => v.vote === 'yes' || v.vote === 'no' ? v.vote : v.yes ? 'yes' : null;
+const voteRow = (id, who) => (state.data.votes || []).find((v) => v.ideaId === id && v.user === who);
+const voteOf = (id, who) => { const v = voteRow(id, who); return v ? voteChoice(v) : null; };
+const votesOf = (id) => (state.data.votes || []).filter((v) => v.ideaId === id && voteChoice(v) === 'yes');
+const vetosOf = (id) => (state.data.votes || []).filter((v) => v.ideaId === id && voteChoice(v) === 'no');
+const hasVoted = (id, who) => voteOf(id, who) === 'yes';
+const hasAnswered = (id, who) => !!voteOf(id, who);
+// Zurückziehen geht nur, solange außer dem Ersteller noch niemand etwas an der Idee gemacht hat
+const canWithdraw = (x) => x.author === state.me && x.status !== 'project' && !(x.history || []).some((e) => e.by && e.by !== x.author);
 const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const ideaWaitingForMe = (x) => (x.status === 'review' && x.holder === state.me) || (x.status === 'done' && !hasVoted(x.id, state.me));
+const ideaWaitingForMe = (x) => (x.status === 'review' && x.holder === state.me) || (x.status === 'done' && !hasAnswered(x.id, state.me));
 const pppBadgeCount = () => ideasAll().filter(ideaWaitingForMe).length;
 
 // Wort-genaue Gegenüberstellung vorher/nachher (für den Änderungsverlauf)
@@ -698,7 +706,7 @@ function ideaRoute(x) {
 function ideaCard(x) {
   const votes = votesOf(x.id), wait = ideaWaitingForMe(x);
   const where = x.status === 'review' ? (x.holder === state.me ? 'Bei dir – du bist dran' : `Gerade bei ${esc(x.holder)}`)
-    : x.status === 'done' ? `Abstimmung: ${votes.length}/${PEOPLE_FN().length}` : x.status === 'project' ? 'Ist jetzt ein Projekt' : '';
+    : x.status === 'done' ? `Abstimmung: ${votes.length}/${PEOPLE_FN().length}${vetosOf(x.id).length ? ` · ${vetosOf(x.id).length} dagegen` : ''}` : x.status === 'project' ? 'Ist jetzt ein Projekt' : '';
   return `<button type="button" class="glass idea-card ${wait ? 'mine' : ''} st-${x.status}" data-idea="${x.id}">
     ${wait ? '<span class="pc-dot"></span>' : ''}
     <div class="ic-top"><b>${esc(x.title)}</b></div>
@@ -799,7 +807,7 @@ function openIdeaNew() {
 }
 function historyHtml(x) {
   const h = (x.history || []).map((e, i) => [e, i]).sort((a, b) => b[0].at - a[0].at || b[1] - a[1]).map(([e]) => e);   // neueste oben, gleiche Zeit: spätere zuerst
-  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'hat zugestimmt', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt', file: 'hat eine Datei angehängt', unfile: 'hat eine Datei entfernt' };
+  const label = { created: 'hat die Idee eingereicht', edited: 'hat die Idee geändert', passed: 'hat weitergeschickt', done: 'hat die Runde abgeschlossen – fertig mit PPP', vote: 'ist einverstanden', veto: 'ist nicht einverstanden', unvote: 'hat die Zustimmung zurückgenommen', project: 'Alle haben zugestimmt – Projekt angelegt', file: 'hat eine Datei angehängt', unfile: 'hat eine Datei entfernt' };
   return h.map((e) => `<div class="hist ${e.type}"><div class="hist-h">${e.type === 'project' ? ic('grid') : av(e.by, 'xs')}<b>${e.type === 'project' ? '' : esc(e.by)}</b><span>${label[e.type] || e.type}${e.type === 'passed' && e.to ? ` an <b>${esc(e.to)}</b>` : ''}${(e.type === 'file' || e.type === 'unfile') && e.name ? `: <b>${esc(e.name)}</b>` : ''}</span><time title="${esc(new Date(e.at).toLocaleString('de-DE'))}">${ago(e.at)}</time></div>
     ${e.note ? `<div class="hist-note">„${fmtMsg(e.note)}“</div>` : ''}
     ${e.type === 'edited' ? `<details class="hist-diff"><summary>Änderungen ansehen</summary>
@@ -813,10 +821,17 @@ function openIdea(id) {
   const canEdit = x0.status === 'review' && x0.holder === state.me;
   const next = () => { const x = ideaById(id), r = x.route || []; return r[r.indexOf(x.holder) + 1] || null; };
   const team = PEOPLE_FN();
-  const voteBox = (x) => `<div class="vote-box"><div class="vb-h">${ic('check')}<b>Abstimmung</b><span>${votesOf(x.id).length}/${team.length} dafür</span></div>
-    <div class="vb-people">${team.map((p) => `<span class="vb-p ${hasVoted(x.id, p) ? 'yes' : ''}">${av(p, 'sm')}<span>${esc(p)}</span>${hasVoted(x.id, p) ? ic('check') : '<i>offen</i>'}</span>`).join('')}</div>
-    ${x.status === 'done' ? `<button class="btn ${hasVoted(x.id, state.me) ? '' : 'primary'}" id="ideaVote">${hasVoted(x.id, state.me) ? 'Zustimmung zurücknehmen' : `${ic('check')} Ich stimme zu`}</button>` : ''}
-    ${x.status === 'project' && x.projectId ? `<button class="btn primary" id="ideaGoProj">${ic('grid')} Zum Projekt</button>` : ''}</div>`;
+  const voteBox = (x) => { const mine = voteRow(x.id, state.me), my = voteOf(x.id, state.me);
+    return `<div class="vote-box"><div class="vb-h">${ic('check')}<b>Abstimmung</b><span>${votesOf(x.id).length}/${team.length} einverstanden${vetosOf(x.id).length ? ` · ${vetosOf(x.id).length} dagegen` : ''}</span></div>
+    <div class="vb-people">${team.map((p) => { const c = voteOf(x.id, p), r = voteRow(x.id, p);
+      return `<div class="vb-row"><span class="vb-p ${c || ''}">${av(p, 'sm')}<span>${esc(p)}</span>${c === 'yes' ? ic('check') : c === 'no' ? ic('x') : '<i>offen</i>'}</span>${c && r?.reason ? `<span class="vb-reason">„${esc(r.reason)}“</span>` : ''}</div>`; }).join('')}</div>
+    ${x.status === 'done' ? `<div class="vb-me">
+      ${my ? `<p class="hint">Deine Antwort: <b>${my === 'yes' ? 'einverstanden' : 'nicht einverstanden'}</b>. Du kannst sie noch ändern.</p>` : ''}
+      <div class="field"><label>Begründung <span class="vb-req" id="vbReq">(bei „nicht einverstanden“ Pflicht)</span></label>
+        <textarea class="input" id="voteReason" maxlength="1000" placeholder="Warum bist du (nicht) einverstanden?">${esc(mine && voteChoice(mine) ? mine.reason || '' : '')}</textarea></div>
+      <div class="actions"><button class="btn ${my === 'yes' ? 'ok-on' : 'primary'}" id="voteYes">${ic('check')} Ich bin einverstanden</button>
+        <button class="btn danger ${my === 'no' ? 'danger-on' : ''}" id="voteNo">${ic('x')} Ich bin nicht einverstanden</button></div></div>` : ''}
+    ${x.status === 'project' && x.projectId ? `<button class="btn primary" id="ideaGoProj">${ic('grid')} Zum Projekt</button>` : ''}</div>`; };
   modal(`<h2>${ic('ppp')} ${canEdit ? 'Idee bearbeiten' : 'Idee'}<button class="icon-btn" data-close>${ic('x')}</button></h2>
     <div class="idea-modal">
       <div class="form im-main">
@@ -832,7 +847,7 @@ function openIdea(id) {
           <button class="btn primary" id="imPass">${ic('send')} ${next() ? `Weiterschicken an ${esc(next())}` : 'Fertig – zur Abstimmung'}</button></div>`
           : x0.status === 'review' ? `<p class="hint">Gerade bei <b>${esc(x0.holder)}</b>. Du kannst sie ändern, sobald sie bei dir ist.</p>` : ''}
         ${x0.status !== 'review' ? voteBox(x0) : ''}
-        ${x0.author === state.me && x0.status !== 'project' ? `<div class="actions" style="margin-top:6px"><button class="btn danger ghost" id="imDel">${ic('trash')} Idee zurückziehen</button></div>` : ''}
+        ${canWithdraw(x0) ? `<div class="actions" style="margin-top:6px"><button class="btn danger ghost" id="imDel">${ic('trash')} Idee zurückziehen</button></div>` : ''}
       </div>
       <aside class="im-side"><h4>${ic('clock')} Änderungsverlauf</h4><div class="hist-list">${historyHtml(x0)}</div></aside>
     </div>`, (root, close) => {
@@ -878,17 +893,23 @@ function openIdea(id) {
       else { x.holder = null; x.status = 'done'; x.history = [...x.history, { id: uid(), at, by: state.me, type: 'done', note }]; toast('Fertig mit PPP – jetzt stimmen alle ab', 'check'); }
       touch(x); persist(); root.__dirty = null; close(); render();
     };
-    if ($('#ideaVote', root)) $('#ideaVote', root).onclick = () => {
+    const castVote = (choice) => {
       const x = ideaById(id); if (!x || x.status !== 'done') return;
+      const rI = $('#voteReason', root), reason = (rI?.value || '').trim().slice(0, 1000);
+      if (choice === 'no' && !reason) { rI.style.borderColor = 'var(--bad)'; rI.focus(); $('#vbReq', root)?.classList.add('bad'); toast('Bitte begründe, warum du nicht einverstanden bist', 'alert'); return; }
       const vid = `vote-${x.id}-${String(member(state.me)?.id || state.me).replace(/[^\w-]/g, '')}`.slice(0, 80);
       let v = (state.data.votes || []).find((y) => y.id === vid);
       if (!v) { v = { id: vid, ideaId: x.id, user: state.me }; state.data.votes.push(v); }
-      v.yes = !v.yes; touch(v);
-      x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: v.yes ? 'vote' : 'unvote' }]; touch(x);
+      if (voteChoice(v) === choice && (v.reason || '') === reason) return toast('Deine Antwort ist schon gespeichert');
+      v.vote = choice; v.yes = choice === 'yes'; v.reason = reason; v.at = now(); touch(v);
+      x.history = [...(x.history || []), { id: uid(), at: now(), by: state.me, type: choice === 'yes' ? 'vote' : 'veto', note: reason }]; touch(x);
       persist(); finalizeIdeas(); close(); render(); openIdea(id);
     };
+    if ($('#voteYes', root)) $('#voteYes', root).onclick = () => castVote('yes');
+    if ($('#voteNo', root)) $('#voteNo', root).onclick = () => castVote('no');
+    if ($('#voteReason', root)) $('#voteReason', root).oninput = (e) => { e.target.style.borderColor = ''; $('#vbReq', root)?.classList.remove('bad'); };
     if ($('#ideaGoProj', root)) $('#ideaGoProj', root).onclick = () => { const x = ideaById(id); close(); state.projectId = x.projectId; state.view = 'workspace'; state.tab = 'overview'; render(); };
-    if ($('#imDel', root)) $('#imDel', root).onclick = () => { close(); confirmModal('Idee zurückziehen?', `„${esc(x0.title)}“ wird für alle entfernt.`, () => {
+    if ($('#imDel', root)) $('#imDel', root).onclick = () => { if (!canWithdraw(ideaById(id) || x0)) return toast('Zurückziehen geht nicht mehr – jemand hat schon an der Idee gearbeitet', 'alert'); close(); confirmModal('Idee zurückziehen?', `„${esc(x0.title)}“ wird für alle entfernt.`, () => {
       const gone = (ideaById(id)?.files || []).map((f) => f.path).filter(Boolean); if (gone.length) api.removeFiles?.(gone).catch(() => {});
       state.data.deleted[id] = now(); state.data.ideas = state.data.ideas.filter((y) => y.id !== id);
       (state.data.votes || []).filter((v) => v.ideaId === id).forEach((v) => { state.data.deleted[v.id] = now(); });
@@ -2362,6 +2383,9 @@ function openWhatsNew(since, auto) {
 // steht im persönlichen „Gesehen“-Eintrag (gilt auf allen Geräten).
 // =====================================================================
 const CHANGELOG = [
+  { v: '2.10.0', date: '30.12.2026', items: [
+    ['ppp', 'Abstimmen mit Begründung', 'Am Ende von PPP gibt es „Ich bin einverstanden“ und „Ich bin nicht einverstanden“. Bei „nicht einverstanden“ musst du begründen, bei „einverstanden“ kannst du. Die Begründungen sehen alle in der Abstimmung und im Verlauf.'],
+    ['trash', 'Zurückziehen nur am Anfang', 'Eine Idee kannst du nur zurückziehen, solange noch niemand anderes daran gearbeitet hat.'] ] },
   { v: '2.9.0', date: '28.12.2026', items: [
     ['image', 'Bild-Vorschau auf Aufgaben', 'Hängt an einer Aufgabe ein Bild, siehst du das zuerst angehängte direkt auf der Aufgabenkarte – wie im Planner.'] ] },
   { v: '2.8.1', date: '27.12.2026', items: [
